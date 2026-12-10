@@ -1,0 +1,9 @@
+{
+  "defaultProvider": "ted",
+  "defaultModel": "engine",
+  "defaultThinkingLevel": "off",
+  "compaction": {
+    "enabled": false
+  },
+  "lastChangelogVersion": "0.67.1"
+}

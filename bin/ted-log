@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Print Ted's session logs as one linear transcript (not a graph), oldest first.
+
+  ted-log                   today's sessions
+  ted-log 2026-12-10        one day          ted-log 2026-12     a month       ted-log 2026   a year
+  ted-log --last 3          the last 3 sessions     ted-log FILE.jsonl   one file
+  -v                        also show the full private steer sent to the model
+  --state DIR               default $TED_STATE or ~/.local/state/ted
+"""
+import datetime as dt
+import json
+import os
+import sys
+import textwrap
+from pathlib import Path
+
+args = sys.argv[1:]
+verbose = "-v" in args
+state = Path(os.environ.get("TED_STATE") or Path.home() / ".local/state/ted")
+last = None
+pos = []
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "--state":
+        state = Path(args[i + 1]); i += 1
+    elif a == "--last":
+        last = int(args[i + 1]); i += 1
+    elif a != "-v":
+        pos.append(a)
+    i += 1
+
+root = state / "logs"
+if pos and pos[0].endswith(".jsonl"):
+    files = [Path(pos[0])]
+else:
+    sel = pos[0] if pos else dt.date.today().isoformat()
+    parts = sel.split("-")
+    files = sorted(root.joinpath(*parts).rglob("*.jsonl")) if len(parts) <= 3 and root.joinpath(*parts).exists() else []
+    if last:
+        files = sorted(root.rglob("*.jsonl"))[-last:]
+if not files:
+    print("no logs found", file=sys.stderr)
+    sys.exit(1)
+
+
+def clock(t):
+    return dt.datetime.fromtimestamp(t / 1000).strftime("%H:%M:%S")
+
+
+def wrap(prefix, text, indent="    "):
+    lines = []
+    for para in str(text).splitlines() or [""]:
+        lines += textwrap.wrap(para, 100, initial_indent="", subsequent_indent="") or [""]
+    return prefix + ("\n" + indent).join(lines)
+
+
+for f in files:
+    print(f"\n===== {f.relative_to(root) if root in f.parents else f} =====")
+    for line in f.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            print("  (unreadable line)")
+            continue
+        t, ev = clock(e["t"]), e["ev"]
+        if ev == "session":
+            print(f"[{t}] session start ({e.get('reason')}), model={e.get('model')}, dials={e.get('dials')}")
+            if e.get("recalled"):
+                print(wrap("    recalled: ", e["recalled"]))
+        elif ev == "user":
+            print(wrap(f"[{t}] YOU:  ", e["text"], "      "))
+        elif ev == "turn":
+            print(f"    rule {e.get('rule')} -> {e.get('act')}: {e.get('why')}")
+            f = e.get("features") or {}
+            seen = [f"{k}={v}" for k, v in f.items() if v not in (None, False, 0, [], "") and k not in ("words", "quote", "question")]
+            print("    heard: " + (" ".join(seen) or "nothing notable") + (f"  quote=\"{f['quote']}\"" if f.get("quote") else ""))
+            print(f"    plan: person={e.get('person') or '-'} grudge={e.get('grudge', 0):.2f} theme={e.get('theme')} story={e.get('story') or '-'} probe={e.get('probe') or '-'} tone=[{e.get('tone')}]")
+            print(f"    reply: source={e.get('source')} tries={len(e.get('attempts') or [])}  [{e.get('ms', '?')} ms]")
+            for a in e.get("attempts") or []:
+                if a["violations"]:
+                    print(f"      try {a['try']} rejected: {'; '.join(a['violations'])}")
+            if verbose:
+                print("    dials: " + " ".join(f"{k}={round(v)}" for k, v in (e.get("dials") or {}).items()))
+        elif ev == "ted":
+            ms = f"  [{e['ms']} ms]" if "ms" in e else ""
+            err = f"  !! {e['error']}" if e.get("error") else ""
+            print(wrap(f"[{t}] TED:  ", e.get("text", ""), "      ") + ms + err)
+        elif ev == "command":
+            print(f"[{t}] /{e['name']} {e.get('args', '')} -> {e.get('result', '')}")
+        elif ev == "error":
+            print(f"[{t}] ERROR {e.get('where')}: {e.get('error')}")
+        else:
+            print(f"[{t}] {ev} {json.dumps({k: v for k, v in e.items() if k not in ('t', 'ev')})}")

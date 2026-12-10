@@ -1,0 +1,5 @@
+node_modules/
+__pycache__/
+.pytest_cache/
+agent/sessions/
+agent/auth.json

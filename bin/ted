@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# ted: a private journaling friend in your terminal. Everything runs on your machine.
+#   ted                interactive.  Commands: /read /save /recall /mood
+# Settings (all optional) live in ~/.config/ted/env, see the README: TED_LLM_URL, TED_MODEL, TED_LIFE_ROOT, TED_AUTOSAVE.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+command -v pi >/dev/null 2>&1 || { echo "ted needs pi (the terminal shell it runs in): see the README, step 1" >&2; exit 1; }
+ENV_FILE="${TED_ENV:-$HOME/.config/ted/env}"
+# The file only fills in what is not already set, so `TED_LIFE_ROOT=/elsewhere ted` (and the tests) always win.
+if [ -f "$ENV_FILE" ]; then
+  while IFS="=" read -r k v; do
+    case "$k" in ""|\#*) continue ;; esac
+    [ -n "${!k+x}" ] || export "$k=$v"
+  done < "$ENV_FILE"
+fi
+URL="${TED_LLM_URL:-http://127.0.0.1:8080/v1/chat/completions}"
+curl -sf -m 3 "${URL%/chat/completions}/models" >/dev/null || echo "ted: no model answering at ${URL%/chat/completions}; I will use my written fallbacks until it is back" >&2
+export PI_CODING_AGENT_DIR="${TED_AGENT_DIR:-$ROOT/agent}" PI_TELEMETRY=0
+exec pi --no-extensions --no-skills --no-prompt-templates --no-themes --no-tools --offline \
+  -e "$ROOT/extensions/ted.ts" --provider ted --model engine "$@"

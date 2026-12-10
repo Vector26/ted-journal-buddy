@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec python3 "$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/ted_mood.py" "$@"
