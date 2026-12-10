@@ -4,7 +4,7 @@ import { BASELINE, type Ctx, type Dials, emptyMemory, replay, step, summarize } 
 import { perceive, toSecondPerson } from "../extensions/lib/lexicon.ts";
 import { STORIES } from "../extensions/lib/library.ts";
 import { BREAK_LINE } from "../extensions/lib/library.ts";
-import { check, enforce, fallback, render, system, type Turn } from "../extensions/lib/render.ts";
+import { budget, check, enforce, fallback, render, system, type Turn } from "../extensions/lib/render.ts";
 
 const ctx = (d: Partial<Dials> = {}, over: Partial<Ctx> = {}): Ctx => ({ dials: { ...BASELINE, ...d }, hour: 10, now: 1_000_000, past: [], ...over });
 /** Run a list of user messages; returns every plan. */
@@ -177,12 +177,17 @@ test("memory of past chats: a matching theme is called back once", () => {
 	assert.equal(ps.filter((p) => p.callback).length, 1);
 });
 
-test("dials: silliness adds a light line only on safe turns; belief adds encouragement on teaching turns", () => {
-	const joke = run(["my wife and I argued about dishes again, I'm annoyed", "ok", "the dishes thing, I'm annoyed", "I'm annoyed about the dishes"], { silliness: 90 });
-	assert.ok(joke.every((p) => !p.extra.some((x) => x.startsWith("(")) || !p.features.emotions.includes("sadness")));
-	const enc = run(["my boss took credit for my work again, I'm angry", "he did it again, so angry"], { belief: 90, candor: 85 });
-	assert.ok(enc.some((p) => p.extra.length > 0));
-	assert.equal(run(["my boss took credit for my work again, I'm angry"], { belief: 10 })[0].extra.length, 0);
+test("dials: a joke is welcome only when the mood is light and nobody is hurting; belief appears only when someone doubts themselves, and not every turn", () => {
+	const light = run(["my cat knocked my plant over again", "ok", "the plant thing happened twice this week", "my cat is a menace honestly", "the plant is fine though"], { silliness: 90 });
+	assert.ok(light.some((p) => p.playful), "some light turn is playful");
+	assert.ok(light.every((p) => !p.playful || (p.features.hate === 0 && !p.features.emotions.some((e) => ["sadness", "fear", "shame", "guilt", "loneliness"].includes(e)))));
+	assert.ok(run(["my dog died and I am so sad", "the house is empty", "I miss him", "so sad"], { silliness: 100 }).every((p) => !p.playful), "never a joke while someone is sad");
+	const doubt = run(["I feel like a failure, I'm not good enough", "I really feel like I'm not good enough", "I feel like such a failure", "not good enough again", "failure, I'm tired and ashamed"], { belief: 90 });
+	const enc = doubt.map((p) => !!p.encourage);
+	assert.ok(enc.some(Boolean), "belief shows up for someone who doubts themselves");
+	for (let i = 1; i < enc.length; i++) for (let j = Math.max(0, i - 3); j < i; j++) assert.ok(!(enc[i] && enc[j]), "never two within 4 turns");
+	assert.ok(run(["my boss took credit for my work again, I'm angry"], { belief: 90 }).every((p) => !p.encourage), "anger alone does not need a pep talk");
+	assert.ok(run(["I feel like a failure, I'm not good enough"], { belief: 10 }).every((p) => !p.encourage));
 });
 
 test("determinism: replaying the same conversation gives byte-identical plans", () => {
@@ -211,7 +216,7 @@ test("the notebook conversation: small talk and a short follow-up are answered l
 	const ps = run(["hey there", "i cant find my notebook for brain dumping", "i found it"]);
 	assert.deepEqual(ps.map((p) => p.act), ["GREET", "CHAT", "CHAT"]);
 	assert.ok(ps.every((p) => !p.probe && !p.story && !p.reflect), "no probing, no story, no therapy reflection");
-	assert.match(system(ps[2]), /Answer it the way a friend would/);
+	assert.match(system(ps[2]), /Answer it like a friend would/);
 });
 
 test("check: the rules every reply must follow", () => {
@@ -227,6 +232,20 @@ test("check: the rules every reply must follow", () => {
 	assert.deepEqual(check(plan(["i finally finished my film"]), "You should be so proud. What was the best part?", []), [], "should be proud is not an order");
 	assert.ok(check(listen, `${ok} ${"word ".repeat(120)}`, []).some((x) => /too long/.test(x)));
 	assert.ok(check(plan(["hi there"]), "Hi! How are you? What's up?", []).some((x) => /one question/.test(x)));
+});
+
+test("voice: replies are brief and follow how much you wrote; stock phrases are rejected", () => {
+	const short = plan(["i found it"]);
+	const long = plan(["My boss took credit for my work again in front of everyone and I'm so angry I could scream, it keeps happening and nobody ever notices what I do around here"]);
+	assert.ok(budget(short) <= 18, `small talk budget ${budget(short)}`);
+	assert.ok(budget(long) <= 50 && budget(long) > budget(short), `listening budget ${budget(long)}`);
+	assert.ok(budget(plan(["hi there"])) <= 18);
+	const l = plan(["my boss took credit for my work again, I'm angry"]);
+	for (const bad of ["It sounds like you're really angry about that. How long has it been going on?", "I hear you, that's frustrating. What happened next?", "That sounds incredibly hard. How long?", "That's a heavy weight to carry. How long has it been like this?", "It makes sense that you feel this way. How long?"]) {
+		assert.ok(check(l, bad, []).some((x) => /form letter/.test(x)), bad);
+	}
+	assert.deepEqual(check(l, "Ugh, that's a gut punch. How long's this been going on?", []), []);
+	assert.ok(check(l, `Ugh. ${"Really long rambling reassurance that goes on and on. ".repeat(10)} How long has it been?`, []).some((x) => /Ted is brief/.test(x)));
 });
 
 test("check: balance needs a possibility; break needs the exact line; a given story must be told; close mentions /save", () => {
@@ -283,7 +302,7 @@ test("render: a rule-breaking reply is sent back with the violations, then accep
 
 test("render: the break sentence is put in by code when the model leaves it out", async () => {
 	const p = plan(["my ex is subhuman trash and I hope her life falls apart"]);
-	const out = await render(p, async () => "I can hear how much she hurt you.\n\nMaybe there is a side of her story you have not seen. What would help you let some of this go?");
+	const out = await render(p, async () => "Ouch, she really got under your skin.\n\nMaybe there is a side of her story you have not seen. What would help you let some of this go?");
 	assert.equal(out.source, "llm");
 	assert.ok(out.text.includes(BREAK_LINE));
 	assert.doesNotMatch(out.text, /trash/i);
@@ -291,7 +310,7 @@ test("render: the break sentence is put in by code when the model leaves it out"
 
 test("a teaching reply: the model is handed the story and must tell it", async () => {
 	const p = run(["my boss took credit for my work again, I'm angry", "he did it again, so angry"], { candor: 85, anecdote: 90 }).find((x) => x.story)!;
-	assert.match(system(p), /Tell this short story as your own/);
+	assert.match(system(p), /Tell this story as your own/);
 	const bad = await render(p, async () => "Maybe he was stressed and did not notice. What would help you most?");
 	assert.equal(bad.source, "fallback");
 	assert.ok(bad.text.includes(p.story!.text), "the fallback tells the library story verbatim");

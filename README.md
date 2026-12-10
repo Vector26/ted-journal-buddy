@@ -9,7 +9,7 @@
 ![runs locally](https://img.shields.io/badge/runs-100%25%20locally-2ea44f)
 ![works with](https://img.shields.io/badge/works%20with-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-blue)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
-![tests](https://img.shields.io/badge/tests-60%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
 
 </div>
 
@@ -29,25 +29,18 @@ When the chat is over, it **writes itself into your journal**. Next time, he rem
 
 ## A peek at a real chat
 
-> Replies below are real output from the test suite (a local model), shortened by leaving some turns out.
+> Replies below are real output from the test suite (a small local model), unedited. Ted keeps it short on purpose: the more you write, the more he says.
 
 ```text
 you  My boss took credit for my work again in front of everyone. I'm so angry.
 
-ted  That sounds incredibly frustrating. To have your hard work recognized as someone
-     else's, especially in front of the whole group, is a lot to deal with. It makes
-     sense that you're feeling such anger about it right now.
-
-     Has this been a regular thing with them?
+ted  Ugh, that's a total gut punch. Having your moment stolen like that is just rotten.
+     How long has he been doing this?
 
 you  He did it again today. He always does this and nobody ever notices.
 
-ted  It is so tough to feel invisible when you have put in the effort. I hear how much
-     this hurts. I wonder about those words "always" and "never," though. Sometimes
-     when we are stuck in a hard moment, those big words can make the world feel a bit
-     smaller than it actually is…
-
-     What part of this is really in your hands?
+ted  Oof. That's exhausting. Always and never can hide the whole truth, though. I wonder
+     if there's more to the story than just him. What part of this is really in your hands?
 ```
 
 And when it turns ugly:
@@ -56,23 +49,25 @@ And when it turns ugly:
 you  I keep thinking my coworker is out to get me. She is a worthless snake and I hope
      her life falls apart.
 
-ted  It sounds like you are feeling incredibly betrayed and hurt by her actions. That
-     is a heavy weight to carry around all day.
+ted  Oof. That's a lot of heat. It's exhausting being on guard like that.
 
      I was just trying to make you feel better there, but I don't want to feed this anger.
 
-     Maybe she is just acting out of her own insecurities or stress. It is possible you
-     played a small part in the tension too…
+     Maybe she's just insecure. One small step: write down what you'd want to be different
+     next time.
+
+     Is there any piece of this you'd do differently, looking back?
 ```
 
 And small talk stays small talk:
 
 ```text
+you  hey there
+ted  Hey! Good to see you. What's on your mind today?
 you  i cant find my notebook for brain dumping
-ted  Oh no, that's frustrating. I hope it turns up somewhere easy to find. Have you
-     checked around your usual spots?
+ted  Oh no. The great notebook mystery. It's always in the last place you look. Where was it last?
 you  i found it
-ted  That is such a relief. I am glad it turned up. Where was it hiding?
+ted  Ha! That's a win. Where was it hiding?
 ```
 
 ---
@@ -80,6 +75,7 @@ ted  That is such a relief. I am glad it turned up. Where was it hiding?
 ## Everything it does
 
 - 🎧 **Listens like a person.** Small talk gets a normal answer. Feelings get listening first, advice never.
+- ✂️ **Doesn't overspeak.** Ted's reply length follows yours: a few words from you, a few words back. There's a hard word budget, and stock therapist-speak ("it sounds like…", "I hear you") is rejected by the rule checks.
 - ⚖️ **Weighs, doesn't flatter.** After you've vented a bit, Ted offers a charitable view of the other person. Words like *always* and *never* get a gentle question mark.
 - 🛑 **Won't feed the hate.** Each person you rant about has a quiet "anger score" that fades over days. Cross the line and Ted pauses the venting, kindly, in his own words.
 - 📖 **Stories, only when they help.** When Ted is teaching something he may tell a short story from his "life" first. Never for a hello, never for grief, never twice in a row.
@@ -260,7 +256,7 @@ Ted keeps everything on your computer. The journal and logs are plain files, so 
 ## For tinkerers
 
 ```bash
-./scripts/test.sh          # 60 tests: rules, replies, saving, reading, the whole app with a pretend model
+./scripts/test.sh          # 61 tests: rules, replies, saving, reading, the whole app with a pretend model
 python3 eval/run.py -v     # 13 real conversations against your actual model
 ```
 

@@ -25,12 +25,6 @@ export const GREETINGS = {
 
 export const SHORT_REPLIES = ["Okay. I'm here if anything's on your mind.", "Alright. Glad to hear it.", "Got it. Anything else on your mind?"];
 
-export const NUDGES = [
-	"Take your time. What's the first thing that comes to mind?",
-	"I'm here. We can start anywhere that feels easy.",
-	"No rush at all. Is it something that happened today, or something that's been sitting with you?",
-];
-
 export const THANKS_REPLIES = ["Anytime. That's what this is for. Anything else on your mind?", "Glad it helped. I'm around if more comes up."];
 
 export const CLOSERS = [
@@ -52,14 +46,6 @@ export const VALIDATE: Record<Emotion, string[]> = {
 };
 
 export const JOIN = ["Yeah, that was a rough move.", "Honestly, that would have gotten to me too.", "Oof. That's not a great way to be treated."];
-
-export const JOKES = ["(And for the record, I believe in you more than I believe in my own cooking, which is saying something.)", "(Biscuits are on me whenever you want them. Emotionally speaking.)"];
-
-export const ENCOURAGE = [
-	"And for what it's worth, I believe you can handle this.",
-	"You've got more in you than this moment is showing you.",
-	"I'd bet on you here.",
-];
 
 export const NEXT_STEPS = [
 	"Maybe the next step isn't more anger, but one calm sentence you could actually say to them.",
@@ -128,8 +114,6 @@ export const OBSERVE = [
 ];
 
 export const CALLBACK = "This sounds a bit like what you were working through last time: {past}. Do you see a connection?";
-
-export const EXPLORE_REPLY = ["I'm listening.", "Tell me more about that.", "I'm with you."];
 
 export interface Story {
 	id: string;
@@ -227,50 +211,50 @@ export const STORIES: Story[] = [
 
 /** Fallback sentences, used when the model is unavailable or fails the checks. {q} = the user's own clause. */
 export const FALLBACK_REFLECT: Record<Emotion | "none", string[]> = {
-	anger: ["Hearing that {q} would make anyone angry.", "So {q}, and that has you really frustrated."],
-	unseen: ["It sounds like {q}, and not being seen for what you do really stings."],
-	sadness: ["That sounds really heavy: {q}."],
-	loneliness: ["It sounds lonely: {q}."],
-	fear: ["So {q}, and that has you worried."],
-	shame: ["It sounds like {q}, and you're being hard on yourself."],
-	guilt: ["It sounds like {q}, and it's weighing on you."],
-	exhaustion: ["It sounds like {q}, and you're running on empty."],
-	confusion: ["So {q}, and you're not sure which way to go."],
-	joy: ["That's lovely to hear: {q}."],
-	none: ["I hear you: {q}.", "Okay, so {q}."],
+	anger: ["Ugh. {Q}? I'd be steaming too.", "Oof. {Q}. That would get to me too."],
+	unseen: ["Oof. {Q}. Not being seen stings."],
+	sadness: ["Oh, I'm sorry. {Q}."],
+	loneliness: ["That's a lonely spot. {Q}."],
+	fear: ["Okay. {Q}. That would have my stomach in knots too."],
+	shame: ["Hey, easy on yourself. {Q}."],
+	guilt: ["Mm. {Q}. That's weighing on you."],
+	exhaustion: ["You're running on fumes. {Q}."],
+	confusion: ["Stuck, huh? {Q}."],
+	joy: ["Hey, nice! {Q}."],
+	none: ["Okay. {Q}.", "Got it. {Q}."],
 };
 
 /** When there is no safe clause to echo (e.g. it contains an insult), name only the feeling. */
 export const FALLBACK_NOQUOTE: Record<Emotion | "none", string> = {
-	anger: "I can hear how angry you are.",
-	unseen: "I can hear how much it hurts not to be seen.",
-	sadness: "I can hear how sad this is.",
-	loneliness: "I can hear how lonely this feels.",
-	fear: "I can hear how worried you are.",
-	shame: "I can hear how hard you're being on yourself.",
-	guilt: "I can hear how heavily this is sitting with you.",
-	exhaustion: "I can hear how worn out you are.",
-	confusion: "I can hear how unsure you are.",
-	joy: "I can hear how good this feels.",
+	anger: "Wow. You're really angry, and that's allowed.",
+	unseen: "That one really stings, being overlooked.",
+	sadness: "I'm sorry. That's a sad one.",
+	loneliness: "That's a lonely feeling. I'm glad you said it.",
+	fear: "Okay, that's a lot of worry.",
+	shame: "Hey, go easy on yourself.",
+	guilt: "That's sitting heavy on you.",
+	exhaustion: "You sound worn out.",
+	confusion: "Not knowing which way to go is no fun.",
+	joy: "That feels good, doesn't it?",
 	none: "I hear you.",
 };
 
 export const FALLBACK_OTHER_SIDE: Record<Theme | "any", string> = {
-	work: "It could be that they were under pressure and didn't realise how it landed, which wouldn't make it okay, but might change what you do about it.",
-	family: "It's possible they act from their own worries and don't see how it lands on you.",
-	partner: "It could be that they're feeling something underneath that they haven't found the words for yet.",
-	friends: "Maybe there's something going on for them that you can't see from here.",
-	money: "It could be that everyone involved is under the same pressure.",
-	health: "It's possible that stress and tiredness are making everything look worse than it is.",
-	selfworth: "Maybe the harshest voice here isn't telling you the truth.",
-	future: "It could be that nothing has to be decided today.",
-	creative: "Maybe the reaction says more about their mood than about your work.",
-	any: "It could be that they didn't mean it the way it landed, which wouldn't make it okay, but might change what you do about it.",
+	work: "Maybe they were under pressure and didn't see how it landed. Doesn't make it okay, but it might change what you do next.",
+	family: "Maybe they're acting from their own worries and can't see how it lands on you.",
+	partner: "Maybe there's something underneath for them that they can't find the words for yet.",
+	friends: "Maybe something's going on for them that you can't see from here.",
+	money: "Maybe everyone involved is feeling the same squeeze.",
+	health: "Maybe being this tired is making everything look worse than it is.",
+	selfworth: "Maybe the harshest voice in the room isn't telling you the truth.",
+	future: "Maybe nothing has to be decided today.",
+	creative: "Maybe their reaction says more about their mood than about your work.",
+	any: "Maybe they didn't mean it the way it landed. Doesn't make it okay, but it might change what you do next.",
 };
 
-export const FALLBACK_CHALLENGE = "I want to be honest with you, because I'm on your side: when I hear words like always and never, I wonder whether there's a part of the picture we can't see yet.";
+export const FALLBACK_CHALLENGE = "Can I be honest? \"Always\" and \"never\" are big words. I wonder what's hiding behind them.";
 
-export const BRIDGES = ["Which taught me something I think applies to you here:", "I think of that whenever something like this comes up:"];
+export const BRIDGES = ["Which taught me something:", "Here's what I took from it:"];
 
 /** Seeded pick, so the same conversation always produces the same choices (replayable, testable). */
 export function pick<T>(items: readonly T[], seed: number): T {

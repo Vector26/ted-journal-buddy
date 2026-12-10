@@ -10,7 +10,7 @@ import ted, { queuedLlm, setLlm, setReader } from "../extensions/ted.ts";
 
 /** A stand-in model that follows the rules it is given (so the tests exercise the engine, not a real model). */
 const GOOD = async (system: string) => {
-	if (/This turn: BREAK/.test(system)) return "I can hear how angry you are.\n\nI was just trying to make you feel better there, but I don't want to feed this anger.\n\nMaybe he was under pressure and did not see how it landed. What part of this is in your hands?";
+	if (/This turn: BREAK/.test(system)) return "Ouch, that is a lot of anger.\n\nI was just trying to make you feel better there, but I don't want to feed this anger.\n\nMaybe he was under pressure and did not see how it landed. What part of this is in your hands?";
 	if (/This turn: (BALANCE|CHALLENGE)/.test(system)) return "Your boss taking credit for your work again is infuriating. Maybe he was under pressure and did not see how it landed. What part of this is in your hands?";
 	if (/This turn: (GREET|ACK|CHAT)/.test(system)) return "Hey, good to see you.";
 	return "Your boss taking credit for your work again would anger anyone. How long has it been like this at work?";

@@ -10,7 +10,7 @@
  */
 import { type Grudges, resolvePerson, ventAbout } from "./guard.ts";
 import {
-	CALLBACK, CELEBRATE_LINES, CELEBRATE_PROBES, CHECKIN_SCRIPT, CLOSERS, CRISIS_SCRIPT, DECISION_PROBES, ENCOURAGE, GREETINGS, JOIN, JOKES, NEXT_STEPS, SHORT_REPLIES, OBSERVE,
+	CALLBACK, CELEBRATE_LINES, CELEBRATE_PROBES, CHECKIN_SCRIPT, CLOSERS, CRISIS_SCRIPT, DECISION_PROBES, GREETINGS, JOIN, NEXT_STEPS, SHORT_REPLIES, OBSERVE,
 	OWN_SHARE_PROBES, PROBES, type Probe, STORIES, type Story, THANKS_REPLIES, VALIDATE, BREAK_LINE, BRIDGES, pick,
 } from "./library.ts";
 import type { Emotion, Features, Theme } from "./lexicon.ts";
@@ -32,6 +32,7 @@ export interface Memory {
 	usedStories: string[];
 	lastStoryTurn: number;
 	lastObserveTurn: number;
+	lastEncourageTurn: number;
 	selfBlame: number;
 	probesAsked: number;
 	callbackUsed: boolean;
@@ -40,7 +41,7 @@ export interface Memory {
 }
 
 export const emptyMemory = (grudge: Grudges = {}): Memory => ({
-	turn: 0, lastPerson: "", ventBy: {}, themes: {}, emotions: {}, persons: {}, usedProbes: [], usedStories: [], lastStoryTurn: -99, lastObserveTurn: -99, selfBlame: 0, probesAsked: 0, callbackUsed: false, lastProbe: "", grudge: structuredClone(grudge),
+	turn: 0, lastPerson: "", ventBy: {}, themes: {}, emotions: {}, persons: {}, usedProbes: [], usedStories: [], lastStoryTurn: -99, lastObserveTurn: -99, lastEncourageTurn: -99, selfBlame: 0, probesAsked: 0, callbackUsed: false, lastProbe: "", grudge: structuredClone(grudge),
 });
 
 export interface Plan {
@@ -62,7 +63,9 @@ export interface Plan {
 	breakLine?: string;
 	observe?: string;
 	callback?: string;
-	extra: string[]; // fixed closing lines: next step, encouragement, joke
+	extra: string[]; // fixed closing lines for the written fallback (next step)
+	playful?: boolean; // a light joke is welcome this turn
+	encourage?: boolean; // end with a short word of belief in them, if it fits
 	probe?: string;
 	probeId?: string;
 	features: Features;
@@ -110,11 +113,13 @@ function chooseProbe(mem: Memory, f: Features, seed: number): Probe | undefined 
 	return undefined;
 }
 
-function chooseStory(mem: Memory, f: Features, d: Dials): Story | undefined {
+function chooseStory(mem: Memory, f: Features, d: Dials, act: Act): Story | undefined {
 	const gap = d.anecdote >= 70 ? 2 : d.anecdote >= 40 ? 3 : 5;
 	if (mem.turn - mem.lastStoryTurn < gap) return undefined;
 	const want = new Set<string>([...f.themes, ...f.emotions]);
-	return STORIES.find((s) => !mem.usedStories.includes(s.id) && s.themes.some((t) => want.has(t)));
+	// The story that fits best wins; a decision prefers the stories about choosing.
+	const score = (s: Story) => s.themes.filter((t) => want.has(t)).length + (act === "DECISION" && s.themes.some((t) => t === "confusion" || t === "future") ? 2 : 0);
+	return STORIES.filter((s) => !mem.usedStories.includes(s.id) && score(s) > 0).sort((a, b) => score(b) - score(a))[0];
 }
 
 export function summarize(mem: Memory): { topic: string; takeaways: string[] } {
@@ -172,7 +177,7 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 	if (f.links.length && f.wordsNoLinks <= 10) return { plan: mk("R03b-read", "READ", "they shared a page from their journal", { probe: ((mem.probesAsked += 1), (mem.lastProbe = pick(["What made you want to look at this one together?", "Is there a part of it you would like to talk about?"], seed))) }), mem };
 	if (f.greeting && !contentful) return { plan: mk("R04-greet", "GREET", "greeting only", { fallback: pick(GREETINGS[bucket(ctx.hour)], seed), hour: ctx.hour }), mem };
 	if (f.thanks && !contentful) return { plan: mk("R05-thanks", "ACK", "thanks only", { fallback: pick(THANKS_REPLIES, seed) }), mem };
-	if (f.words <= 3 && !contentful && !f.question) return { plan: mk("R08-short", "CHAT", "a very short message with nothing to probe: answer it like a friend", { fallback: pick(SHORT_REPLIES, seed) }), mem };
+	if (f.words <= 3 && !contentful && !f.question) return { plan: mk("R08-short", "CHAT", "a very short message with nothing to probe: answer it like a friend", { fallback: pick(SHORT_REPLIES, seed), playful: d.silliness >= 65 && mem.turn % 2 === 0 }), mem };
 
 	// Shared pieces for the acts below.
 	const emotion: Emotion | "none" = f.emotions[0] ?? "none";
@@ -192,7 +197,7 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 		return { probe: p.text, probeId: p.id };
 	};
 	const modifiers = (plan: Plan): Plan => {
-		const story = (["BALANCE", "CHALLENGE", "DECISION"] as Act[]).includes(plan.act) ? chooseStory(mem, f, d) : undefined;
+		const story = (["BALANCE", "CHALLENGE", "DECISION"] as Act[]).includes(plan.act) ? chooseStory(mem, f, d, plan.act) : undefined;
 		if (story) {
 			mem.usedStories.push(story.id);
 			mem.lastStoryTurn = mem.turn;
@@ -209,8 +214,13 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 			plan.callback = CALLBACK.replace("{past}", past.takeaways[0]?.replace(/^Main theme: /, "").toLowerCase() || past.title);
 		}
 		const sensitive = f.emotions.some((e) => ["sadness", "fear", "shame", "guilt", "loneliness"].includes(e));
-		if (d.silliness >= 70 && (["LISTEN", "EXPLORE", "CELEBRATE"] as Act[]).includes(plan.act) && f.hate === 0 && !sensitive && mem.turn % 3 === 0) plan.extra.push(pick(JOKES, seed));
-		if (d.belief >= 75 && (["BALANCE", "CHALLENGE", "BREAK", "DECISION"] as Act[]).includes(plan.act)) plan.extra.push(pick(ENCOURAGE, seed));
+		// A joke only when the mood is light and nobody is hurting; belief only when someone is doubting themselves, and not every turn.
+		if (d.silliness >= 65 && (["LISTEN", "EXPLORE", "CELEBRATE", "CHAT"] as Act[]).includes(plan.act) && f.hate === 0 && !sensitive && mem.turn % 2 === 0) plan.playful = true;
+		const doubting = f.emotions.some((e) => ["shame", "fear", "exhaustion"].includes(e)) || f.themes.includes("selfworth");
+		if (d.belief >= 70 && doubting && mem.turn - mem.lastEncourageTurn >= 4 && !(["CRISIS", "CHECKIN", "GREET", "CHAT", "CLOSE"] as Act[]).includes(plan.act)) {
+			plan.encourage = true;
+			mem.lastEncourageTurn = mem.turn;
+		}
 		return plan;
 	};
 
@@ -244,7 +254,7 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 		return { plan: modifiers(mk("R11-feeling", "LISTEN", "a feeling to be heard", { reflect, fixed1: pick(VALIDATE[emo], seed), ...probe() })), mem };
 	}
 	if (contentful && f.words >= 4) return { plan: modifiers(mk("R12-explore", "EXPLORE", "something to explore", { reflect, ...probe() })), mem };
-	return { plan: mk("R13-default", "CHAT", "nothing to probe", { fallback: pick(SHORT_REPLIES, seed) }), mem };
+	return { plan: mk("R13-default", "CHAT", "nothing to probe", { fallback: pick(SHORT_REPLIES, seed), playful: d.silliness >= 65 && mem.turn % 2 === 0 }), mem };
 }
 
 /** Replay a whole conversation: the memory and the plan for the latest user message. Deterministic. */
