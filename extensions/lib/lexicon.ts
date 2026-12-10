@@ -22,6 +22,10 @@ export interface Features {
 	goodNews: boolean;
 	decision: boolean;
 	question: boolean;
+	asksHelp: boolean; // "what should I do", "help me", "which one do I pick"
+	dontKnow: boolean; // "i don't know" and its short cousins: they are stuck
+	needsLift: boolean; // "i just wanna feel wanted / awesome", "tell me i'm doing okay", "i want some fun"
+	items: number; // how many things they listed (tasks, worries): 3 or more is a pile
 	blameSelf: number;
 	blameOther: number;
 	absolutes: number;
@@ -49,7 +53,7 @@ const EMO: [Emotion, RegExp][] = [
 	["sadness", re(String.raw`\b(sad|depress\w*|cry\w*|crying|empty|heartbroken|grief|grieving|miss(ing)?|died|passed away|gone|devastated|down today|low)\b`)],
 	["loneliness", re(String.raw`\b(lonely|alone|isolated|no one (to talk|cares)|nobody (to talk|cares|gets me))\b`)],
 	["fear", re(String.raw`\b(anxious|anxiety|worried|worry|nervous|scared|afraid|terrified|panic\w*|dread|stress\w*|overwhelm\w*|overloaded|swamped|too much|(can'?t|cannot) keep track|so much going on|(brain|head|mind) (is )?(so |just )?full|full of things)\b`)],
-	["shame", re(String.raw`\b(ashamed|embarrass\w*|humiliat\w*|failure|not good enough|useless|stupid of me|worthless)\b`)],
+	["shame", re(String.raw`\b(considered? (stupid|dumb|incompetent)|(feel|look|seem|think i'?m|am i) (stupid|dumb|incompetent|inadequate|like a failure|a failure)|ashamed|embarrass\w*|humiliat\w*|failure|not good enough|useless|stupid of me|worthless)\b`)],
 	["guilt", re(String.raw`\b(guilty|guilt|regret\w*|my fault|i shouldn'?t have|feel bad about)\b`)],
 	["exhaustion", re(String.raw`\b(tired|exhausted|drained|burn\w* out|burnout|no energy|can'?t sleep|haven'?t slept)\b`)],
 	["confusion", re(String.raw`\b(confused|lost|stuck|unsure|don'?t know what to do|torn|can'?t decide|no idea what)\b`)],
@@ -73,6 +77,9 @@ const MY_RELATION = new RegExp(String.raw`\b(?:my|our)\s+${RELATIONS}\b`, "gi");
 const NAME_AFTER = /\b(?:with|at|about|from|to|and|by|called|named|told|asked)\s+([A-Z][a-z]{2,})\b/g;
 const NOT_NAMES = new Set(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "God", "Ted", "India", "Today", "Tomorrow", "Yesterday"]);
 
+const ASKS_HELP = re(String.raw`\b(what should i (do|say|try|pick|choose)|what do i do|how (do|should|can) i (even )?(start|begin|deal|handle|fix|figure|decide|choose)|help me|(i )?need (some )?(advice|help|a plan|direction)|trouble (understanding|deciding|figuring)|which (one )?(should i|to) (pick|choose|do|start)|which (one )?do i|can'?t (decide|choose|pick|figure)|don'?t know (what|which|where|how) (to|i should)|any (advice|ideas|suggestions)|what would you do)\b`);
+const DONT_KNOW = re(String.raw`^\W*(umm+\W+|hmm+\W+|well\W+|honestly\W+)?(i )?(really |just |still )?(do not|don'?t|dont|no idea|not sure|idk|dunno|i'?m not sure)\b.{0,30}$`);
+const NEEDS_LIFT = re(String.raw`\b((wanna|want to|need to|just want to) (feel|be) (wanted|goated|awesome|good about myself|proud|special|seen|valued|appreciated|loved|like a boss|strong)|feel(ing)? (wanted|goated|awesome|special|appreciated)|tell me (i'?m|i am|that i)|am i (doing (okay|ok|fine|alright|enough)|good enough|enough|on track)|(want|wanna|need) (to have |some )?(some )?fun|just (wanna|want to) (relax|play|laugh|chill|have fun))\b`);
 const GREETING = re(String.raw`^\W*(hi|hello|hey|hiya|yo|sup|good (morning|evening|afternoon)|what'?s up|whats up|how are you|howdy)\b`);
 const FAREWELL = re(String.raw`\b(bye|goodbye|good night|gotta go|got to go|talk (to you )?later|see you|signing off|that'?s all (for now|for today)|i'?m done for today|heading out|logging off)\b`);
 const THANKS = re(String.raw`^\W*(thanks|thank you|thx|ty|cheers|appreciate it)\b`);
@@ -84,6 +91,12 @@ const ABSOLUTES = re(String.raw`\b(always|never|everyone|nobody|no one|every sin
 
 const STOP = new Set("about after again also because been before being could does doing don't from have having here into just like make more most much only other over really should some still such than that their them then there these they this those very want were what when where which while with would your you're been".split(" "));
 export const contentWords = (t: string): string[] => (t.toLowerCase().match(/[a-z']{4,}/g) ?? []).filter((w) => !STOP.has(w));
+
+/** How many separate things a message lists: tasks ("i have to...", "i need to...") or "a x, a y, and two z" enumerations. */
+const ITEM = /\b(i (have|need|should|gotta|got to|must|also|still)|have to|need to|gotta|should be|supposed to|want to read|to read|to learn|to finish)\b|^(a|an|the|my|two|three|four|five|\d+)\s/i;
+function listedItems(t: string): number {
+	return t.split(/,|;|\band\b|\bthen\b/i).map((x) => x.trim()).filter((x) => wordCount(x) >= 3 && ITEM.test(x)).length;
+}
 
 const wordCount = (t: string) => (t.match(/[A-Za-z0-9']+/g) ?? []).length;
 
@@ -158,6 +171,10 @@ export function perceive(raw: string): Features {
 		goodNews: (emotions.includes("joy") || GOOD_NEWS.test(text)) && !negative && hate === 0,
 		decision: DECISION.test(text),
 		question: /\?/.test(text),
+		asksHelp: ASKS_HELP.test(text),
+		dontKnow: DONT_KNOW.test(prose.trim()),
+		needsLift: NEEDS_LIFT.test(text),
+		items: listedItems(prose),
 		blameSelf: count(BLAME_SELF),
 		blameOther: count(BLAME_OTHER),
 		absolutes: count(ABSOLUTES),

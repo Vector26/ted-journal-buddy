@@ -252,6 +252,11 @@ export const FALLBACK_OTHER_SIDE: Record<Theme | "any", string> = {
 	any: "Maybe they didn't mean it the way it landed. Doesn't make it okay, but it might change what you do next.",
 };
 
+export const FALLBACK_HELP_MORE = "Happy to think it through with you. What's on the pile?";
+export const FALLBACK_HELP = "Okay, let's untangle it. I'd start with whichever one is already half done: it's the fastest win, and it gets the ball rolling. Does that feel doable?";
+export const FALLBACK_STUCK = "No worries, we don't have to decide it right now. Pick whichever would take the least effort and give it ten minutes. I'd go with that.";
+export const FALLBACK_HYPE = "Hey, you're carrying more than most people would, and you're still showing up. That counts. Give yourself some credit today.";
+
 export const FALLBACK_CHALLENGE = "Can I be honest? \"Always\" and \"never\" are big words. I wonder what's hiding behind them.";
 
 export const BRIDGES = ["Which taught me something:", "Here's what I took from it:"];

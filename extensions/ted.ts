@@ -113,7 +113,7 @@ export default function (pi: ExtensionAPI) {
 			meta: {
 				ev: "turn", turn: plan.turn, rule: plan.rule, act: plan.act, why: plan.why, person: plan.person, theme: plan.theme, tone: plan.tone,
 				features: { ...plan.features, text: undefined }, grudge: mem.grudge[plan.person]?.score ?? 0, dials,
-				story: plan.story?.id, probe: plan.probeId ?? plan.probe, source: out.source, attempts: out.attempts, reads: [...pages].map(([k, p]) => ({ k: k.slice(-40), ok: p.ok, kind: p.kind, chars: p.text?.length ?? 0, error: p.error })), ms: Date.now() - t0,
+				story: plan.story?.id, probe: plan.probeId ?? plan.probe, source: out.source, length: out.length, ask: out.ask, attempts: out.attempts, reads: [...pages].map(([k, p]) => ({ k: k.slice(-40), ok: p.ok, kind: p.kind, chars: p.text?.length ?? 0, error: p.error })), ms: Date.now() - t0,
 			},
 		};
 	}

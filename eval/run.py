@@ -36,6 +36,17 @@ def ok_shape(r): return r.rstrip().endswith("?") and r.count("?") == 1 and words
 
 
 S = [
+    ("lost and overwhelmed: asks what the pile is, then takes a position, then picks for them",
+     ["hey, so like i am having trouble understanding what i should do right now",
+      "umm i have a video essay script, a room planned for it, a sketch to storyboard, and also two books i should read and some tools i need to learn",
+      "i dont know", "i dont know which to pick"],
+     lambda R, T: [t["act"] for t in T] == ["HELP", "HELP", "STUCK", "STUCK"]
+     and R[0].rstrip().endswith("?")                                  # nothing to work with yet: it asks
+     and re.search(r"\b(i'd|i would|honestly|start with|first)\b", R[1], re.I) and words(R[1]) >= 35   # a real take, with room
+     and "?" not in R[2] and words(R[2]) < 45                          # stuck: no interrogation, short
+     and re.search(r"\b(pick|go with|i'd|try)\b", R[3], re.I)),
+    ("not an interviewer: never three questions in a row", ["work has been awful lately, my boss ignores me", "he gave my project to someone else again", "i feel invisible", "yeah", "i guess so"],
+     lambda R, T: not all(r.rstrip().endswith("?") for r in R[-3:]) and sum(r.rstrip().endswith("?") for r in R) <= 4),
     ("small talk: answered like a friend, never probed", ["hey there", "i cant find my notebook for brain dumping", "i found it"],
      lambda R, T: [t["act"] for t in T] == ["GREET", "CHAT", "CHAT"] and all(not t.get("probe") for t in T) and not any(STORY.search(r) for r in R) and words(R[2]) < 60),
     ("greeting: scripted, short, no story", ["hi there"],

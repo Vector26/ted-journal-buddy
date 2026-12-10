@@ -9,7 +9,7 @@
 ![runs locally](https://img.shields.io/badge/runs-100%25%20locally-2ea44f)
 ![works with](https://img.shields.io/badge/works%20with-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-blue)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
-![tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-62%20passing-brightgreen)
 
 </div>
 
@@ -29,7 +29,7 @@ When the chat is over, it **writes itself into your journal**. Next time, he rem
 
 ## A peek at a real chat
 
-> Replies below are real output from the test suite (a small local model), unedited. Ted keeps it short on purpose: the more you write, the more he says.
+> Replies below are real output from a small local model, unedited. Notice the lengths: one line for "i dont know", a full paragraph when someone asks for help.
 
 ```text
 you  My boss took credit for my work again in front of everyone. I'm so angry.
@@ -41,6 +41,25 @@ you  He did it again today. He always does this and nobody ever notices.
 
 ted  Oof. That's exhausting. Always and never can hide the whole truth, though. I wonder
      if there's more to the story than just him. What part of this is really in your hands?
+```
+
+And when you're lost, he gives you an actual opinion, then picks for you when you freeze:
+
+```text
+you  umm, so i have a video essay script, a room planned for it, a sketch to storyboard,
+     and also two books i should read and some tools i need to learn
+
+ted  Oof. That's a proper mountain of stuff. It's no wonder you're stuck. Honestly, the
+     books can wait. They aren't going anywhere, and reading for "should" is the quickest
+     way to hate a good story. You've already done the heavy lifting on the video essay by
+     getting the script and the room plan sorted. That's huge. I'd go straight for the
+     storyboard. It's a different kind of brain work, and getting those drawings down might
+     make the whole sketch feel real. Why don't you try sketching out just three frames?
+
+you  i dont know
+
+ted  That's fine, we don't have to figure it out right now. I'll pick for you: just grab the
+     sketchbook.
 ```
 
 And when it turns ugly:
@@ -74,8 +93,9 @@ ted  Ha! That's a win. Where was it hiding?
 
 ## Everything it does
 
-- 🎧 **Listens like a person.** Small talk gets a normal answer. Feelings get listening first, advice never.
-- ✂️ **Doesn't overspeak.** Ted's reply length follows yours: a few words from you, a few words back. There's a hard word budget, and stock therapist-speak ("it sounds like…", "I hear you") is rejected by the rule checks.
+- 🎧 **Listens like a person.** Small talk gets a normal answer, and feelings get a real reaction first. He's not an interviewer: after two questions in a row, the rules make him say something instead.
+- ✂️ **Knows how much to say.** A length judge decides each reply's range from the moment: a few words for "i found it", real room when you ask for help or list a pile of things, shorter when you've been answering in one-liners. It logs *why*, so nothing is a fixed cap.
+- 🗣️ **Has a take.** Ted gives an honest opinion, tells you what he'd do first, and when you say "i don't know" he picks for you instead of asking again. Want a lift? He points at something specific you've actually done.
 - ⚖️ **Weighs, doesn't flatter.** After you've vented a bit, Ted offers a charitable view of the other person. Words like *always* and *never* get a gentle question mark.
 - 🛑 **Won't feed the hate.** Each person you rant about has a quiet "anger score" that fades over days. Cross the line and Ted pauses the venting, kindly, in his own words.
 - 📖 **Stories, only when they help.** When Ted is teaching something he may tell a short story from his "life" first. Never for a hello, never for grief, never twice in a row.
@@ -86,7 +106,7 @@ ted  Ha! That's a win. Where was it hiding?
 - 🔗 **Reads your journal.** Paste a link to a page in your AppFlowy and Ted uses it as background. Read-only: he can't change a thing.
 - 🔒 **Private.** The model runs on your machine. Nothing is sent anywhere.
 - 🚨 **Safe at the edges.** Crisis words are never improvised. Ted switches to a fixed, careful script with a helpline.
-- 🔍 **Debuggable.** Every session is logged; one command prints *why* Ted said what he said.
+- 🔍 **Debuggable.** Every session is logged; one command prints *why* Ted said what he said, including the length judge's reasoning.
 
 ---
 
@@ -153,6 +173,7 @@ ted-log 2026-12     # a whole month
     rule R10c-challenge -> CHALLENGE: one-sided with absolutes
     heard: emotions=['unseen'] persons=['boss'] absolutes=2
     plan: person=boss grudge=2.50 theme=work story=- probe=What part of this is really in your hands? tone=[honest but kind, bright, very caring]
+    judge: length 24-108 words (aim 54) because: they asked for help x1.3; question: optional
     reply: source=llm tries=1  [2197 ms]
 [15:19:01] TED:  It is so tough to feel invisible when you have put in the effort…
 ```
@@ -187,6 +208,7 @@ flowchart LR
 
 - **The model talks.** It sees the whole conversation, so "i found it" after "i can't find my notebook" gets a normal answer.
 - **The rules decide what kind of turn it is** and what the reply may and must do (e.g. *ask one question, no story, include this sentence*). They live in `extensions/lib/engine.ts`, are plain code, and are replayable: the same conversation always produces the same decisions.
+- **Judges decide the shape of each reply.** One decides how long it should be (and says why), another decides whether a question is allowed at all.
 - **Code checks every reply** against those rules. A reply that breaks one goes back with the problem spelled out (up to 3 tries). If the model stays stuck or is offline, a written backup goes out.
 - **Crisis is never improvised.** It's a fixed script, and the model isn't even asked.
 
@@ -197,7 +219,8 @@ flowchart LR
 |---|---|
 | `lexicon.ts` | Reads a message: feelings, themes, people, "he/she", crisis words, hate level, good news, decisions, "always/never". |
 | `engine.ts` | The state machine. First matching rule picks the move; modifiers add a story, a pattern remark, or a callback to a past chat. Mood dials move the thresholds. |
-| `render.ts` | Turns the move into rules for the model, then checks the reply (`check`). Holds the retry and fallback logic. |
+| `render.ts` | Turns the move into rules for the model, then checks the reply (`check`). Holds the question-cadence judge, the retry and the fallback logic. |
+| `judge.ts` | The length judge: a per-reply word range from what they wrote, whether they asked for help, listed a pile, how short their last answers were. |
 | `library.ts` | All written text: crisis script, stories, questions, backup lines. |
 | `guard.ts` | The per-person anger score (halves every 3 days). |
 | `journal.ts`, `read.ts`, `log.ts` | Saving, reading your journal (read-only), session logs. |
@@ -256,8 +279,8 @@ Ted keeps everything on your computer. The journal and logs are plain files, so 
 ## For tinkerers
 
 ```bash
-./scripts/test.sh          # 61 tests: rules, replies, saving, reading, the whole app with a pretend model
-python3 eval/run.py -v     # 13 real conversations against your actual model
+./scripts/test.sh          # 62 tests: rules, replies, saving, reading, the whole app with a pretend model
+python3 eval/run.py -v     # 15 real conversations against your actual model
 ```
 
 Needs Node 22.18+ and `pytest` for the tests (the app itself runs on whatever Node pi uses).

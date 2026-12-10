@@ -76,6 +76,9 @@ for f in files:
             seen = [f"{k}={v}" for k, v in f.items() if v not in (None, False, 0, [], "") and k not in ("words", "quote", "question")]
             print("    heard: " + (" ".join(seen) or "nothing notable") + (f"  quote=\"{f['quote']}\"" if f.get("quote") else ""))
             print(f"    plan: person={e.get('person') or '-'} grudge={e.get('grudge', 0):.2f} theme={e.get('theme')} story={e.get('story') or '-'} probe={e.get('probe') or '-'} tone=[{e.get('tone')}]")
+            ln = e.get("length") or {}
+            if ln:
+                print(f"    judge: length {ln.get('min')}-{ln.get('max')} words (aim {ln.get('target')}) because: {'; '.join(ln.get('why') or [])}; question: {e.get('ask')}")
             print(f"    reply: source={e.get('source')} tries={len(e.get('attempts') or [])}  [{e.get('ms', '?')} ms]")
             for a in e.get("attempts") or []:
                 if a["violations"]:

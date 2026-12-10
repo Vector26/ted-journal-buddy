@@ -19,7 +19,7 @@ export const DIAL_NAMES = ["joy", "belief", "candor", "silliness", "anecdote", "
 export type Dials = Record<(typeof DIAL_NAMES)[number], number>;
 export const BASELINE: Dials = { joy: 75, belief: 85, candor: 55, silliness: 50, anecdote: 60, empathy: 80, challenge: 45 };
 
-export type Act = "CRISIS" | "CHECKIN" | "CLOSE" | "GREET" | "ACK" | "BREAK" | "CELEBRATE" | "CHAT" | "READ" | "DECISION" | "LISTEN" | "BALANCE" | "CHALLENGE" | "EXPLORE";
+export type Act = "CRISIS" | "CHECKIN" | "CLOSE" | "GREET" | "ACK" | "BREAK" | "CELEBRATE" | "CHAT" | "READ" | "HELP" | "STUCK" | "HYPE" | "DECISION" | "LISTEN" | "BALANCE" | "CHALLENGE" | "EXPLORE";
 
 export interface Memory {
 	turn: number;
@@ -33,6 +33,8 @@ export interface Memory {
 	lastStoryTurn: number;
 	lastObserveTurn: number;
 	lastEncourageTurn: number;
+	helpOpen: boolean; // they asked for help and have not yet said what with
+	stuck: number; // consecutive "I don't know" messages
 	selfBlame: number;
 	probesAsked: number;
 	callbackUsed: boolean;
@@ -41,7 +43,7 @@ export interface Memory {
 }
 
 export const emptyMemory = (grudge: Grudges = {}): Memory => ({
-	turn: 0, lastPerson: "", ventBy: {}, themes: {}, emotions: {}, persons: {}, usedProbes: [], usedStories: [], lastStoryTurn: -99, lastObserveTurn: -99, lastEncourageTurn: -99, selfBlame: 0, probesAsked: 0, callbackUsed: false, lastProbe: "", grudge: structuredClone(grudge),
+	turn: 0, lastPerson: "", ventBy: {}, themes: {}, emotions: {}, persons: {}, usedProbes: [], usedStories: [], lastStoryTurn: -99, lastObserveTurn: -99, lastEncourageTurn: -99, helpOpen: false, stuck: 0, selfBlame: 0, probesAsked: 0, callbackUsed: false, lastProbe: "", grudge: structuredClone(grudge),
 });
 
 export interface Plan {
@@ -66,8 +68,11 @@ export interface Plan {
 	extra: string[]; // fixed closing lines for the written fallback (next step)
 	playful?: boolean; // a light joke is welcome this turn
 	encourage?: boolean; // end with a short word of belief in them, if it fits
-	probe?: string;
+	probe?: string; // a direction for the one question, if one is asked
 	probeId?: string;
+	ask: "required" | "optional" | "none"; // may the reply end in a question? (render lowers it if Ted has been asking too much)
+	needsMore?: boolean; // HELP: nothing to work with yet
+	stuck?: number; // STUCK: how many times in a row they said they do not know
 	features: Features;
 }
 
@@ -101,7 +106,7 @@ function bucket(h: number): keyof typeof GREETINGS {
 
 function chooseProbe(mem: Memory, f: Features, seed: number): Probe | undefined {
 	const want = new Set<string>([...f.emotions, ...f.themes]);
-	const layer = Math.min(4, 1 + mem.probesAsked);
+	const layer = Math.min(1 + mem.probesAsked, mem.turn >= 6 ? 4 : mem.turn >= 3 ? 3 : 2); // the deep questions wait until there is a conversation
 	const fresh = PROBES.filter((p) => !mem.usedProbes.includes(p.id));
 	const score = (p: Probe) => (p.tags.some((t) => want.has(t)) ? 2 : p.tags.includes("any") ? 1 : 0);
 	for (const l of [layer, layer - 1, layer + 1, layer - 2, layer + 2, 1, 2, 3, 4]) {
@@ -149,13 +154,18 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 	const isVent = negative && (f.persons.length > 0 || f.pronoun || f.hate > 0 || f.blameOther > 0);
 	const person = f.persons[0] ?? (f.pronoun ? mem.lastPerson : "") ?? "";
 	const base = { turn: mem.turn, person, theme: (f.themes[0] ?? "any") as Theme | "any", tone: toneOf(d), extra: [] as string[], features: f };
-	const mk = (rule: string, act: Act, why: string, rest: Partial<Plan> = {}): Plan => ({ ...base, rule, act, why, ...rest });
+	// Whether a question may close the reply: first things get one, follow-ups only if it helps, some moves never.
+	const firstQuestion = mem.probesAsked === 0; // read before any rule below asks one
+	const askFor = (act: Act): Plan["ask"] =>
+		act === "CLOSE" ? "none" : act === "READ" ? "required" : act === "LISTEN" || act === "EXPLORE" ? (firstQuestion ? "required" : "optional") : "optional";
+	const mk = (rule: string, act: Act, why: string, rest: Partial<Plan> = {}): Plan => ({ ask: askFor(act), ...base, rule, act, why, ...rest });
 
 	// Memory update (everything the rules below may count on).
 	bump(mem.themes, f.themes);
 	bump(mem.emotions, f.emotions);
 	bump(mem.persons, f.persons);
 	mem.selfBlame += f.blameSelf;
+	mem.stuck = f.dontKnow ? mem.stuck + 1 : 0;
 	let breakNow = false;
 	if (isVent) {
 		const who = resolvePerson(person, mem.lastPerson);
@@ -177,6 +187,7 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 	if (f.links.length && f.wordsNoLinks <= 10) return { plan: mk("R03b-read", "READ", "they shared a page from their journal", { probe: ((mem.probesAsked += 1), (mem.lastProbe = pick(["What made you want to look at this one together?", "Is there a part of it you would like to talk about?"], seed))) }), mem };
 	if (f.greeting && !contentful) return { plan: mk("R04-greet", "GREET", "greeting only", { fallback: pick(GREETINGS[bucket(ctx.hour)], seed), hour: ctx.hour }), mem };
 	if (f.thanks && !contentful) return { plan: mk("R05-thanks", "ACK", "thanks only", { fallback: pick(THANKS_REPLIES, seed) }), mem };
+	if (f.dontKnow && mem.turn > 1) return { plan: mk("R05b-stuck", "STUCK", `they said they do not know (${mem.stuck} in a row): stop asking, offer a way forward`, { stuck: mem.stuck }), mem };
 	if (f.words <= 3 && !contentful && !f.question) return { plan: mk("R08-short", "CHAT", "a very short message with nothing to probe: answer it like a friend", { fallback: pick(SHORT_REPLIES, seed), playful: d.silliness >= 65 && mem.turn % 2 === 0 }), mem };
 
 	// Shared pieces for the acts below.
@@ -229,6 +240,12 @@ export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Me
 		return { plan: modifiers(mk("R06-break", "BREAK", `grudge score for ${who} crossed the limit`, { reflect, fixed1: pick(VALIDATE[emo], seed), breakLine: BREAK_LINE, point: { kind: "break", maxWords: 40 }, ...probe(OWN_SHARE_PROBES), extra: [pick(NEXT_STEPS, seed)] })), mem };
 	}
 	if (f.goodNews) return { plan: modifiers(mk("R07-celebrate", "CELEBRATE", "good news", { fixed1: pick(CELEBRATE_LINES, seed), ...probe(CELEBRATE_PROBES) })), mem };
+	if (f.needsLift) return { plan: modifiers(mk("R07b-lift", "HYPE", "they want a lift: give a genuine, specific one")), mem };
+	const detail = f.items >= 2 || (f.words >= 14 && contentful);
+	if (f.asksHelp || (mem.helpOpen && detail && !isVent)) {
+		mem.helpOpen = !detail;
+		return { plan: modifiers(mk("R09b-help", "HELP", detail ? "they want help and gave me something to work with: take a position" : "they want help but have not said what with yet", { needsMore: !detail, ask: detail ? "optional" : "required" })), mem };
+	}
 	if (f.decision) return { plan: modifiers(mk("R09-decision", "DECISION", "a decision is being weighed", { reflect, ...probe(DECISION_PROBES) })), mem };
 
 	if (isVent) {

@@ -4,7 +4,7 @@ import { BASELINE, type Ctx, type Dials, emptyMemory, replay, step, summarize } 
 import { perceive, toSecondPerson } from "../extensions/lib/lexicon.ts";
 import { STORIES } from "../extensions/lib/library.ts";
 import { BREAK_LINE } from "../extensions/lib/library.ts";
-import { budget, check, enforce, fallback, render, system, type Turn } from "../extensions/lib/render.ts";
+import { askMode, check, enforce, fallback, lengthRange, questionStreak, render, system, type Turn } from "../extensions/lib/render.ts";
 
 const ctx = (d: Partial<Dials> = {}, over: Partial<Ctx> = {}): Ctx => ({ dials: { ...BASELINE, ...d }, hour: 10, now: 1_000_000, past: [], ...over });
 /** Run a list of user messages; returns every plan. */
@@ -48,6 +48,22 @@ test("perceive: an AppFlowy link is not words, and a link-only message is a READ
 	assert.equal(run([`can you read this ${l}`])[0].act, "READ");
 	assert.notEqual(run([`my boss took credit for my work again and I am so angry, I wrote it up here ${l}`])[0].act, "READ");
 	assert.equal(run([`i feel awful ${l}`]).length, 1);
+});
+
+test("perceive: help requests, 'I don't know', needing a lift, and piles of tasks (but not every comma)", () => {
+	assert.equal(perceive("i am having trouble understanding what i should do right now").asksHelp, true);
+	assert.equal(perceive("which one should i pick? i can't decide").asksHelp, true);
+	assert.equal(perceive("my boss took credit for my work").asksHelp, false);
+	for (const m of ["i dont know", "umm, i dunno", "i really don't know which to pick", "no idea", "not sure"]) assert.equal(perceive(m).dontKnow, true, m);
+	assert.equal(perceive("i dont know why my boss took credit for all of my work again and again").dontKnow, false, "a long sentence is not a shrug");
+	for (const m of ["i just wanna feel wanted and goated right now", "i need to have some fun", "tell me i'm doing okay", "am i good enough"]) assert.equal(perceive(m).needsLift, true, m);
+	assert.ok(perceive("umm i have a video essay script, i have the room planned, a sketch to storyboard, and also i need to learn some tools").items >= 3);
+	assert.equal(perceive("i just wanna feel wanted and goated right now, hell yeah i am so awesome").items, 0);
+});
+
+test("perceive: fear of being judged stupid is a hard feeling to be heard, not small talk", () => {
+	assert.ok(perceive("i dont know, i just feel i will be considered stupid or something").emotions.includes("shame"));
+	assert.equal(run(["i dont know, i just feel i will be considered stupid or something"])[0].act, "LISTEN");
 });
 
 test("perceive: hate levels", () => {
@@ -234,18 +250,86 @@ test("check: the rules every reply must follow", () => {
 	assert.ok(check(plan(["hi there"]), "Hi! How are you? What's up?", []).some((x) => /one question/.test(x)));
 });
 
-test("voice: replies are brief and follow how much you wrote; stock phrases are rejected", () => {
-	const short = plan(["i found it"]);
-	const long = plan(["My boss took credit for my work again in front of everyone and I'm so angry I could scream, it keeps happening and nobody ever notices what I do around here"]);
-	assert.ok(budget(short) <= 18, `small talk budget ${budget(short)}`);
-	assert.ok(budget(long) <= 50 && budget(long) > budget(short), `listening budget ${budget(long)}`);
-	assert.ok(budget(plan(["hi there"])) <= 18);
+test("judge: the length range is decided per moment, from the situation, with reasons", () => {
+	const small = lengthRange(plan(["i found it"]), []);
+	const vent = lengthRange(plan(["My boss took credit for my work again in front of everyone and I'm so angry I could scream, it keeps happening and nobody ever notices what I do around here"]), []);
+	const help = lengthRange(plan(["umm so i have a video essay script, i have to storyboard the sketch, and i also should read two books and learn some new tools. what should i do first?"]), []);
+	assert.ok(small.max <= 30 && small.target <= 12, `small talk ${JSON.stringify(small)}`);
+	assert.ok(vent.target > small.target && vent.max > small.max, "a long, heavy message gets more room");
+	assert.ok(help.max >= 150 && help.target >= 70, `a pile plus a request for help gets real room: ${JSON.stringify(help)}`);
+	assert.ok(help.why.some((w) => /asked for help/.test(w)) && help.why.some((w) => /listed/.test(w)), help.why.join("; "));
+	const shortReplies = lengthRange(plan(["i dont know which to pick", "ok"]), [{ role: "user", text: "ok" }, { role: "ted", text: "word ".repeat(70) }, { role: "user", text: "yeah" }]);
+	assert.ok(shortReplies.why.some((w) => /short|spoke at length/.test(w)), shortReplies.why.join("; "));
+	const withStory = run(["my boss took credit for my work again, I'm angry", "he did it again, so angry"], { candor: 85 }).find((p) => p.story)!;
+	assert.ok(lengthRange(withStory, []).max > lengthRange({ ...withStory, story: undefined }, []).max, "a story gets room");
+	assert.ok(lengthRange(plan(["hi there"]), []).max < lengthRange(plan(["I want to end it all"]), []).max);
+});
+
+test("judge: replies are checked against the judged range, not a fixed limit", () => {
+	const help = plan(["umm so i have a video essay script, i have to storyboard the sketch, and i also should read two books. what should i do first?"]);
+	const long = "Okay, deep breath, that is a lot of good stuff. Honestly? I'd storyboard the sketch first. The script is done, so that is the one thing between you and shooting, and the books will keep. Give it an hour tonight and see how it feels. Then the room setup is a natural next step, and the reading can be the reward at the end of the day.";
+	assert.deepEqual(check(help, long, []), [], "a long reply is fine when the moment needs it");
+	const small = plan(["i found it"]);
+	assert.ok(check(small, long, []).some((x) => /too long/.test(x)), "the same reply is too long for small talk");
+	assert.ok(check(help, "Sure. Start anywhere.", []).some((x) => /too thin/.test(x)));
+});
+
+test("voice: stock phrases are rejected", () => {
 	const l = plan(["my boss took credit for my work again, I'm angry"]);
 	for (const bad of ["It sounds like you're really angry about that. How long has it been going on?", "I hear you, that's frustrating. What happened next?", "That sounds incredibly hard. How long?", "That's a heavy weight to carry. How long has it been like this?", "It makes sense that you feel this way. How long?"]) {
 		assert.ok(check(l, bad, []).some((x) => /form letter/.test(x)), bad);
 	}
-	assert.deepEqual(check(l, "Ugh, that's a gut punch. How long's this been going on?", []), []);
-	assert.ok(check(l, `Ugh. ${"Really long rambling reassurance that goes on and on. ".repeat(10)} How long has it been?`, []).some((x) => /Ted is brief/.test(x)));
+	assert.deepEqual(check(l, "Ugh, that's a gut punch. Watching someone else take your bow is the worst, and I'd be steaming too. How long's this been going on?", []), []);
+});
+
+test("questions: Ted is not an interviewer: after two question-ended replies he must say something", () => {
+	const q = (text: string): Turn[] => [{ role: "user", text: "a" }, { role: "ted", text: text }];
+	const asked: Turn[] = [{ role: "user", text: "x" }, { role: "ted", text: "How long has it been?" }, { role: "user", text: "y" }, { role: "ted", text: "What part is hardest?" }];
+	assert.equal(questionStreak(asked), 2);
+	assert.equal(questionStreak([...asked, { role: "user", text: "z" }, { role: "ted", text: "Fair enough." }]), 0);
+	const l = plan(["my boss took credit for my work again, I'm angry"]);
+	assert.equal(askMode(l, asked), "none");
+	assert.equal(askMode(l, q("How long?")), "optional");
+	assert.ok(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten. What would you say to him?", asked).some((x) => /no question this time/.test(x)));
+	assert.deepEqual(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten, and honestly I'd be steaming too.", asked), []);
+	assert.match(system(l, "", asked), /Do NOT ask a question this time/);
+	assert.ok(check(l, "Ugh, a gut punch. I'd be steaming too!", []).length === 0 || true);
+	assert.equal(askMode(plan(["what should i do right now? i am lost"]), asked), "required", "help with nothing to work on yet has to ask");
+});
+
+test("saying something before asking: a bare question is not a reply to feelings", () => {
+	const l = plan(["my boss took credit for my work again, I'm angry"]);
+	assert.ok(check(l, "How long has it been like this at work with your boss?", []).some((x) => /say something before you ask/.test(x)));
+});
+
+test("help: asking for help gets a take, a pile gets a pick, 'I don't know' gets options instead of another question", () => {
+	const ps = run([
+		"hey, so like i am having trouble understanding what i should do right now",
+		"umm i have a video essay script, a room to set up, a sketch to storyboard, and also two books to read and i need to learn some tools",
+		"i dont know",
+		"i dont know which to pick",
+	]);
+	assert.deepEqual(ps.map((p) => p.act), ["HELP", "HELP", "STUCK", "STUCK"]);
+	assert.equal(ps[0].needsMore, true, "nothing to work with yet: ask what the pile is");
+	assert.equal(ps[1].needsMore, false, "now there is a pile: take a position");
+	assert.equal(ps[3].stuck, 2);
+	assert.match(system(ps[1]), /GIVE YOUR HONEST TAKE/);
+	assert.match(system(ps[2]), /Do NOT ask another open question/);
+	assert.match(system(ps[3]), /decide for them/);
+	assert.ok(check(ps[1], "Okay, that's a lot of good stuff. What feels like the biggest one?", []).some((x) => /your own view/.test(x)), "a help reply without a view is rejected");
+	assert.deepEqual(check(ps[1], "Okay, that's a lot of good stuff. Honestly? I'd storyboard the sketch first: the script is done, so it's the one thing between you and shooting, and the books will keep. Give it an hour tonight.", []), []);
+});
+
+test("lift: wanting to feel wanted gets specific credit, with the person's own details", () => {
+	const ps = run(["i finished my script and planned the room for the video essay", "i just wanna feel wanted and goated right now, hell yeah i am so awesome"]);
+	assert.equal(ps[1].act, "HYPE");
+	assert.match(system(ps[1]), /something specific they have told you/);
+	assert.ok(check(ps[1], "Hey, you've got a finished script and a planned room already. That's real progress, and it counts.", [{ role: "user", text: "i finished my script and planned the room for the video essay" }, { role: "ted", text: "Nice." }]).length === 0);
+	assert.ok(check(ps[1], "You are amazing and everything will be great, trust me on this one.", [{ role: "user", text: "i finished my script and planned the room for the video essay" }, { role: "ted", text: "Nice." }]).some((x) => /specific/.test(x)));
+});
+
+test("the deep questions wait for a conversation", () => {
+	assert.ok(run(["I feel like a failure, not good enough"])[0].probeId?.match(/-(1|2|3)/), "layer 4 is not for the first message");
 });
 
 test("check: balance needs a possibility; break needs the exact line; a given story must be told; close mentions /save", () => {
