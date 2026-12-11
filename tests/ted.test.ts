@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { COOLDOWN, type Grudges, personKey, resolvePerson, ventAbout } from "../extensions/lib/guard.ts";
-import { flush, numbered, recall, save, takeawaysOf } from "../extensions/lib/journal.ts";
+import { flush, formatConversation, recall, save, takeawaysOf } from "../extensions/lib/journal.ts";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -32,7 +32,7 @@ test("guard: names are normalised", () => {
 
 test("journal: failure goes to the outbox, flush resends in order and stops while still down", () => {
 	const dir = mkdtempSync(join(tmpdir(), "ted-"));
-	const e = (n: string) => ({ title: n, prompt: "p", response: "r", takeaways: ["t"] });
+	const e = (n: string) => ({ title: n, summary: "The client talked.", takeaways: ["t"], conversation: [{ who: "you" as const, text: "p" }, { who: "ted" as const, text: "r" }] });
 	const down = () => ({ ok: false });
 	assert.equal(save(e("one"), undefined, down, dir).where, "outbox");
 	assert.equal(save(e("two"), undefined, down, dir).where, "outbox");
@@ -61,10 +61,9 @@ test("guard: placeholders and pronouns are not people; an unnamed 'he' keeps the
 	assert.equal(resolvePerson("My Boss", "ex"), "boss");
 });
 
-test("journal: several turns are numbered in order, one turn stays plain", () => {
-	assert.equal(numbered(["only"]), "only");
-	assert.equal(numbered(["a\nb", " c "]), "1. a b\n2. c");
-	assert.equal(numbered([]), "");
+test("journal: the conversation is a to-and-fro script, You and Ted, in order", () => {
+	assert.equal(formatConversation([{ who: "you", text: "hi " }, { who: "ted", text: "Hey! Good to see you." }, { who: "you", text: "rough day" }]), "**You:** hi\n\n**Ted:** Hey! Good to see you.\n\n**You:** rough day");
+	assert.equal(formatConversation([]), "");
 });
 
 test("journal: recall returns the newest sessions first, whatever order AppFlowy lists them", () => {

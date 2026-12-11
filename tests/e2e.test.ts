@@ -1,6 +1,6 @@
 /** The real extension inside a real pi session. The engine is the model; the local LLM is a stub we control. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,15 +9,17 @@ import { AuthStorage, createAgentSession, DefaultResourceLoader, ModelRegistry, 
 import ted, { queuedLlm, setLlm, setReader } from "../extensions/ted.ts";
 
 /** A stand-in model that follows the rules it is given (so the tests exercise the engine, not a real model). */
+const NOTE = "The client came in upset that their boss stole their idea, and said they felt unseen at work. Ted listened and asked how long it had been happening. A thread worth returning to is how often their ideas go unrecognised.";
 const GOOD = async (system: string) => {
+	if (/session note/.test(system)) return NOTE;
 	if (/This turn: BREAK/.test(system)) return "Ouch, that is a lot of anger.\n\nI was just trying to make you feel better there, but I don't want to feed this anger.\n\nMaybe he was under pressure and did not see how it landed. What part of this is in your hands?";
 	if (/This turn: (BALANCE|CHALLENGE)/.test(system)) return "Your boss taking credit for your work again is infuriating. Maybe he was under pressure and did not see how it landed. What part of this is in your hands?";
 	if (/This turn: (GREET|ACK|CHAT)/.test(system)) return "Hey, good to see you.";
 	return "Your boss taking credit for your work again would anger anyone. How long has it been like this at work?";
 };
 
-async function session(t: { after: (f: () => void) => void }, opts: { grudges?: object; llm?: Parameters<typeof setLlm>[0] } = {}) {
-	const state = mkdtempSync(join(tmpdir(), "ted-state-"));
+async function session(t: { after: (f: () => void) => void }, opts: { grudges?: object; llm?: Parameters<typeof setLlm>[0]; state?: string } = {}) {
+	const state = opts.state ?? mkdtempSync(join(tmpdir(), "ted-state-"));
 	const saved = { ...process.env };
 	process.env.TED_STATE = state;
 	process.env.TED_LIFE_ROOT = "/nonexistent"; // AppFlowy unreachable: recall is empty, save goes to the outbox
@@ -115,6 +117,8 @@ test("/save writes a deterministic summary; with AppFlowy down it goes to the ou
 	const entry = JSON.parse(readFileSync(join(state, "outbox", box[0]), "utf8"));
 	assert.match(entry.title, /Ted · \d{4}-\d{2}-\d{2} · Work · boss/i);
 	assert.ok(entry.takeaways.some((x: string) => /^Main theme: work \(boss\)/.test(x)));
+	assert.match(entry.summary, /^The client came in upset/);
+	assert.deepEqual(entry.conversation.map((l: { who: string }) => l.who), ["you", "ted"]);
 });
 
 test("the model is reached at TED_LLM_URL with the queue headers, thinking off", async () => {
@@ -191,9 +195,28 @@ test("without AppFlowy configured the journal is plain Markdown files, saved on 
 	assert.equal(files.length, 1, "one file per chat, updated in place");
 	const md = readFileSync(join(a.state, "journal", files[0]), "utf8");
 	assert.match(md, /^# Ted · \d{4}-\d{2}-\d{2} · Work · boss/);
-	assert.match(md, /## Initial Prompt[\s\S]*1\. my boss stole my idea[\s\S]*2\. he did it again/);
-	assert.match(md, /- Main theme: work \(boss\)/);
+	assert.match(md, /## Summary\n\nThe client came in upset/);
+	assert.match(md, /## Takeaways\n\n- Main theme: work \(boss\)/);
+	// the chat reads as a to-and-fro script, in order, not as a prompt block and a response block
+	assert.match(md, /## Conversation\n\n\*\*You:\*\* my boss stole my idea and I feel unseen\n\n\*\*Ted:\*\* [^\n]+\n\n\*\*You:\*\* he did it again\n\n\*\*Ted:\*\*/);
+	assert.doesNotMatch(md, /Initial Prompt|## Response/);
 	assert.equal(readdirSync(a.state).includes("outbox"), false);
 	const { recall } = await import("../extensions/lib/journal.ts");
 	assert.equal(recall(3, undefined, a.state)[0].themes[0], "work");
+});
+
+test("the first session welcomes you properly (what Ted is, what to do, where the journal goes); later ones are brief; /ted repeats it", async (t) => {
+	const a = await session(t);
+	delete process.env.TED_LIFE_ROOT;
+	assert.match(a.notes[0], /Hi, I'm Ted\. Just talk to me/);
+	assert.match(a.notes[0], /Ctrl\+D/);
+	assert.match(a.notes[0], /\/save[\s\S]*\/recall[\s\S]*\/read[\s\S]*\/mood/);
+	assert.match(a.notes[0], /not a therapist/);
+	assert.match(a.notes[0], /journal/);
+	assert.ok(existsSync(join(a.state, "welcomed")));
+	const b = await session(t, { state: a.state });
+	assert.doesNotMatch(b.notes[0], /not a therapist/);
+	assert.match(b.notes[0], /Ted here\. Just talk/);
+	await b.s.prompt("/ted");
+	assert.ok(b.notes.some((n) => /Hi, I'm Ted/.test(n)));
 });

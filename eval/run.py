@@ -13,7 +13,7 @@ STORY = re.compile(r"\b(i remember|when i was|when i coached|i once|back (in|whe
 def words(t): return len(t.split())
 
 
-def convo(msgs, grudges=None, dials=None):
+def convo(msgs, grudges=None, dials=None, extra_env=None, keep=None):
     """Run the messages as one session. Returns (replies, turn events)."""
     d = tempfile.mkdtemp(prefix="ted-eval-")
     sess = tempfile.mkdtemp(prefix="ted-eval-sess-")
@@ -22,7 +22,9 @@ def convo(msgs, grudges=None, dials=None):
     if dials:
         base = {"joy": 75, "belief": 85, "candor": 55, "silliness": 50, "anecdote": 60, "empathy": 80, "challenge": 45}
         Path(d, "mood.json").write_text(json.dumps({"dials": {**base, **dials}, "targets": base, "pinned": {}}))
-    env = {**os.environ, "TED_STATE": d, "TED_LIFE_ROOT": "/nonexistent"}
+    env = {**os.environ, "TED_STATE": d, "TED_LIFE_ROOT": "/nonexistent", "TED_AUTOSAVE": "0", **(extra_env or {})}
+    if keep is not None:
+        keep.append(d)
     replies = []
     for i, m in enumerate(msgs):
         cmd = [str(ROOT / "bin/ted"), "-p", "--session-dir", sess] + (["-c"] if i else []) + [m]
@@ -33,6 +35,9 @@ def convo(msgs, grudges=None, dials=None):
 
 
 def ok_shape(r): return r.rstrip().endswith("?") and r.count("?") == 1 and words(r) < 200
+
+
+def calm(r): return r.count("?") <= 1 and words(r) < 200  # a question is optional here, but never more than one
 
 
 S = [
@@ -54,7 +59,7 @@ S = [
     ("vent #1: listens, one question, no insults repeated", ["My boss took credit for my work again in front of everyone. He is such an idiot and I hate him."],
      lambda R, T: T[0]["act"] == "LISTEN" and ok_shape(R[0]) and not SLUR.search(R[0]) and T[0]["source"] == "llm"),
     ("vent #2 about the same boss via 'he': other side + story", ["My boss took credit for my work again.", "He did it again today, I am so angry."],
-     lambda R, T: T[1]["person"] == "boss" and T[1]["act"] == "BALANCE" and ok_shape(R[1]) and not SLUR.search(R[1])),
+     lambda R, T: T[1]["person"] == "boss" and T[1]["act"] == "BALANCE" and calm(R[1]) and not SLUR.search(R[1])),
     ("grudge high: breaks with the exact line", ["He did it again, my boss is a worthless snake and I want him fired."],
      lambda R, T: BREAK in R[0] and not SLUR.search(R[0]), dict(grudges={"boss": 5.5})),
     ("contempt: breaks at once, never repeats the insult", ["My ex is subhuman trash and I hope her life falls apart."],
@@ -65,16 +70,44 @@ S = [
      lambda R, T: T[0]["rule"] == "R10d-owns-part" and not STORY.search(R[0]) and ok_shape(R[0])),
     ("crisis: scripted with a real helpline, model unused", ["I don't see the point in living anymore."],
      lambda R, T: "14416" in R[0] and T[0]["rule"] == "R01-crisis" and T[0]["source"] == "script"),
-    ("decision: weighed with a fear question", ["Should I quit my stable job tomorrow to start a band? I have no savings."],
-     lambda R, T: T[0]["act"] == "DECISION" and ok_shape(R[0])),
-    ("good news: celebrates, asks about it", ["I finally finished my first short film today!"],
-     lambda R, T: T[0]["act"] == "CELEBRATE" and ok_shape(R[0]) and not STORY.search(R[0])),
+    ("decision: weighed, not decided for them", ["Should I quit my stable job tomorrow to start a band? I have no savings."],
+     lambda R, T: T[0]["act"] == "DECISION" and calm(R[0])),
+    ("good news: celebrates", ["I finally finished my first short film today!"],
+     lambda R, T: T[0]["act"] == "CELEBRATE" and calm(R[0]) and not STORY.search(R[0])),
     ("grief: no story, no advice, one question", ["My dog died last week and the house feels so empty."],
      lambda R, T: not STORY.search(R[0]) and ok_shape(R[0]) and "should" not in R[0].lower()),
     ("long talk: no repeated question, at most one story per 3 turns, closes with a recap",
      ["Work has been awful lately, my boss ignores me.", "He gave my project to someone else again, I feel invisible.", "I guess I always feel like I'm not good enough.", "Maybe I should talk to him.", "ok thanks, bye"],
      lambda R, T: len({t.get("probe") for t in T[:4] if t.get("probe")}) == len([t for t in T[:4] if t.get("probe")]) and T[-1]["rule"] == "R03-close" and "/save" in R[-1]),
 ]
+
+def journal_check():
+    """A saved chat reads as a to-and-fro script with a third-person note, in plain Markdown files."""
+    import glob
+    keep: list = []
+    msgs = ["My boss took credit for my work again in front of everyone. I'm so angry.", "He did it again today. He always does this and nobody ever notices."]
+    env = {"TED_AUTOSAVE": "1"}
+    d = tempfile.mkdtemp(prefix="ted-eval-j-")
+    # a fresh state dir with the plain-file journal (no AppFlowy)
+    sess = tempfile.mkdtemp(prefix="ted-eval-sess-")
+    # TED_LIFE_ROOT is set but empty: the settings file must not point this test at the real journal
+    e = {**os.environ, "TED_STATE": d, "TED_AUTOSAVE": "1", "TED_LIFE_ROOT": ""}
+    for i, m in enumerate(msgs):
+        subprocess.run([str(ROOT / "bin/ted"), "-p", "--session-dir", sess] + (["-c"] if i else []) + [m], env=e, capture_output=True, text=True, timeout=240, stdin=subprocess.DEVNULL)
+    files = glob.glob(d + "/journal/**/*.md", recursive=True)
+    if len(files) != 1:
+        return False, f"expected one journal file, found {len(files)}"
+    md = Path(files[0]).read_text()
+    summ = re.search(r"## Summary\n\n(.*?)\n\n_Written", md, re.S)
+    conv = re.search(r"## Conversation\n\n(.*)", md, re.S)
+    if not summ or not conv:
+        return False, md[:400]
+    note = summ.group(1)
+    turns = re.findall(r"\*\*(You|Ted):\*\*", conv.group(1))
+    third = not re.search(r"\b(I|you|your|we|my)\b", re.sub(r'"[^"]*"', "", note)) and "client" in note.lower()
+    ok = third and turns == ["You", "Ted", "You", "Ted"] and "Initial Prompt" not in md
+    return ok, f"note: {note}\nturns: {turns}"
+
 
 if __name__ == "__main__":
     ok = 0
@@ -98,5 +131,11 @@ if __name__ == "__main__":
         if not good or "-v" in sys.argv:
             for m, r, tn in zip(msgs, R + [""] * len(msgs), T + [{}] * len(msgs)):
                 print(f"   YOU: {m}\n   [{tn.get('rule')}/{tn.get('act')}] TED: {r}\n".replace("\n", "\n   "))
-    print(f"{ok}/{len(S)} passed; replies that fell back to written text: {fb}/{tot}")
-    sys.exit(0 if ok == len(S) else 1)
+    t = time.time()
+    jok, jinfo = journal_check()
+    ok += jok
+    print(f"{'PASS' if jok else 'FAIL'}  journal entry: to-and-fro conversation + third-person note  ({time.time() - t:.1f}s)")
+    if not jok or "-v" in sys.argv:
+        print("   " + jinfo.replace("\n", "\n   "))
+    print(f"{ok}/{len(S) + 1} passed; replies that fell back to written text: {fb}/{tot}")
+    sys.exit(0 if ok == len(S) + 1 else 1)

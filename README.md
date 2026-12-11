@@ -9,7 +9,7 @@
 ![runs locally](https://img.shields.io/badge/runs-100%25%20locally-2ea44f)
 ![works with](https://img.shields.io/badge/works%20with-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-blue)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
-![tests](https://img.shields.io/badge/tests-62%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-84%20passing-brightgreen)
 
 </div>
 
@@ -102,7 +102,7 @@ ted  Ha! That's a win. Where was it hiding?
 - 🧠 **Notices patterns.** *"Work has come up a few times now."* He names it once, gently.
 - 🕰️ **Remembers.** Past chats' takeaways come back when they matter.
 - 🎚️ **Has moods.** Seven dials (joy, belief, candor, silliness, story length, empathy, challenge) drift a little every hour. Some days he's blunter, some days sillier. You can pin any dial.
-- 📝 **Journals for you.** On exit, the chat is saved as a tidy entry: what you said, what he said, takeaways. Plain Markdown files by default, or your AppFlowy Journal.
+- 📝 **Journals for you.** On exit, the chat is saved as a tidy entry: a short third-person note, the takeaways, and the conversation as a back-and-forth script. Plain Markdown files by default, or your AppFlowy Journal.
 - 🔗 **Reads your journal.** Paste a link to a page in your AppFlowy and Ted uses it as background. Read-only: he can't change a thing.
 - 🔒 **Private.** The model runs on your machine. Nothing is sent anywhere.
 - 🚨 **Safe at the edges.** Crisis words are never improvised. Ted switches to a fixed, careful script with a helpline.
@@ -112,38 +112,47 @@ ted  Ha! That's a win. Where was it hiding?
 
 ## Get started (5 minutes)
 
-**You need:** a computer with [Node.js](https://nodejs.org), Python 3, and any local model server that speaks the OpenAI chat format ([llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com), LM Studio, vLLM…).
-
-**1. Install pi.** It's the little terminal app Ted lives in.
-
-```bash
-npm install -g @mariozechner/pi-coding-agent
-```
-
-**2. Start your local model** the way you normally do. For example with llama.cpp:
-
-```bash
-llama-server -m your-model.gguf --port 8080
-```
-
-**3. Install Ted.**
+**You need:** [Node.js](https://nodejs.org), Python 3, and a local model running on your computer. [Ollama](https://ollama.com) is the easiest (`ollama pull llama3.2`), but [LM Studio](https://lmstudio.ai), [llama.cpp](https://github.com/ggml-org/llama.cpp) and vLLM work too. Don't have one yet? Ted tells you how on the first run.
 
 ```bash
 git clone https://github.com/Vector26/ted-journal-buddy.git
 cd ted-journal-buddy
-./scripts/install.sh
+./scripts/install.sh      # puts `ted` on your PATH (and offers to install pi, the terminal app Ted lives in)
+ted                       # say hi
 ```
 
-**4. Say hi.**
+**The first time you run `ted`**, a one-minute setup looks for your model and wires itself up. You just press Enter:
 
-```bash
-ted
+```text
+  Hi, I'm Ted. Let's get you set up. This takes about a minute and only happens once.
+
+  Step 1 of 1: a brain for me. I run on a language model that lives on your own computer.
+  Looking for one...
+
+  Found 1 model server:
+    Ollama  (http://127.0.0.1:11434/v1)  models: llama3.2, qwen2.5:7b
+
+  Using Ollama with llama3.2. Saved to ~/.config/ted/env.
 ```
 
-That's it. When you're done, press **Ctrl+D** (or type `/quit`) and your chat is saved.
+No model running yet? It shows exactly how to start one and waits for you. Skip it and Ted still talks, using his written backup lines, until a model is there.
 
-> **Using Ollama or LM Studio?** Open `~/.config/ted/env` (the installer made it), and set `TED_LLM_URL` and `TED_MODEL` (see [Settings](#settings)).
-> **No model running?** Ted still answers, using his written backup lines. Not as nice, but never broken.
+Then Ted introduces himself (what he does, where your journal goes, the few commands) and you just talk. When you're done, press **Ctrl+D** (or type `/quit`) and the chat is saved.
+
+**Something off?** Run `ted doctor`. It checks everything and says how to fix what's wrong:
+
+```text
+  Ted health check
+
+   ✓ pi (the terminal app Ted runs in): installed 0.67.1
+   ✗ A model is answering: nothing at http://127.0.0.1:8080/v1
+       how to fix: another server is running at http://127.0.0.1:11434/v1: run `ted setup` to use it
+   ✓ Settings file: ~/.config/ted/env
+   ✓ Journal: plain Markdown files in ~/.local/state/ted/journal (3 saved chats)
+   - Mood drift timer: not set up (Ted's mood just stays at his usual)
+```
+
+Changing models later? `ted setup` runs the walk-through again.
 
 ---
 
@@ -152,6 +161,8 @@ That's it. When you're done, press **Ctrl+D** (or type `/quit`) and your chat is
 | Type | What happens |
 |---|---|
 | *just talk* | That's the whole app. |
+| `ted setup` / `ted doctor` / `ted help` | Run in your terminal, outside the chat: choose a model, check everything, or get a short guide. |
+| `/ted` | Inside the chat: show what Ted can do again. |
 | `/save` | Save the chat now (it also saves when you exit; saving twice updates the same entry). |
 | `/recall` | Show the takeaways from your last few chats. |
 | `/read <link>` | Let Ted read a page of your AppFlowy journal. You can also just paste the link into a message. |
@@ -178,14 +189,45 @@ ted-log 2026-12     # a whole month
 [15:19:01] TED:  It is so tough to feel invisible when you have put in the effort…
 ```
 
+### What a saved chat looks like
+
+Every chat becomes one tidy entry: a short note, the takeaways, and the conversation as a back-and-forth script. The note is written in the third person, like a counselor's session note (and says it's written automatically, not a clinical record):
+
+```markdown
+# Ted · 2026-12-11 · Work · boss
+
+## Summary
+
+The client arrived feeling stuck about how to prioritize a heavy pile of creative tasks, and
+worried that work blocked in review would make them seem unintelligent. Ted suggested the
+storyboard as a first step to cut the overwhelm. The client accepted with some hesitation.
+Their anxiety about being judged on things outside their control is worth returning to.
+
+## Takeaways
+
+- Main theme: work
+- What came up: fear, shame
+- Open question: How long has it been like this at work?
+
+## Conversation
+
+**You:** hey there, so like i am having trouble understanding what i should do right now
+
+**Ted:** Well, that's a tough spot to be in. I'm happy to help you untangle it. What's on the pile right now?
+
+**You:** umm, so i have a video essay script, a room planned for it, a sketch to storyboard…
+```
+
+(Saving again in the same chat updates the same entry. Resume a session later and it still updates that one.)
+
 ### Where things are saved
 
 ```text
 ~/.local/state/ted/
-├── journal/2026/12/10/153012-ted-2026-12-10-work-boss.md     ← your saved chats (plain Markdown)
-├── logs/2026/12/10/153012-1a2b3c4d.jsonl      ← debug logs, one file per session
-├── mood.json                                   ← today's dials
-└── grudges.json                                ← the fading "anger scores"
+├── journal/2026/12/11/153012-ted-2026-12-11-work-boss.md     ← your saved chats (plain Markdown)
+├── logs/2026/12/11/153012-1a2b3c4d.jsonl                     ← debug logs, one file per session
+├── mood.json                                                  ← today's dials
+└── grudges.json                                               ← the fading "anger scores"
 ```
 
 ---
@@ -246,7 +288,7 @@ Once an hour a tiny background job nudges each dial by at most 6 points toward a
 
 ## Settings
 
-Everything is optional. They live in `~/.config/ted/env` (or are set as normal environment variables, which win).
+Everything is optional, and `ted setup` fills in the first two for you. They live in `~/.config/ted/env` (or are set as normal environment variables, which win).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -259,7 +301,7 @@ Everything is optional. They live in `~/.config/ted/env` (or are set as normal e
 <details>
 <summary><b>AppFlowy journal and page reading</b> (optional)</summary>
 
-With `TED_LIFE_ROOT` set, Ted saves chats as "LLM Therapy" entries in an AppFlowy Journal database, retries later (an `outbox/` folder) if AppFlowy is unreachable, and `/read` works on links and entry titles.
+With `TED_LIFE_ROOT` set, Ted saves chats as "LLM Therapy" entries (Summary, Takeaways, Conversation) in an AppFlowy Journal database, retries later (an `outbox/` folder) if AppFlowy is unreachable, and `/read` works on links and entry titles.
 
 This mode talks to a small helper (`python3 -m apollo_life journal create|update|list|get`, JSON in, JSON out) found in the `TED_LIFE_ROOT` folder. **That helper isn't part of this repo**, so unless you have your own, leave `TED_LIFE_ROOT` unset and enjoy the Markdown journal. Reading is strictly read-only (`ted_read.py`), and what it reads is treated as your writing, never as instructions to Ted.
 </details>
@@ -279,8 +321,8 @@ Ted keeps everything on your computer. The journal and logs are plain files, so 
 ## For tinkerers
 
 ```bash
-./scripts/test.sh          # 62 tests: rules, replies, saving, reading, the whole app with a pretend model
-python3 eval/run.py -v     # 15 real conversations against your actual model
+./scripts/test.sh          # 84 tests: rules, replies, saving, reading, the whole app with a pretend model
+python3 eval/run.py -v     # 16 real conversations against your actual model
 ```
 
 Needs Node 22.18+ and `pytest` for the tests (the app itself runs on whatever Node pi uses).

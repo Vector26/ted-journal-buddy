@@ -7,11 +7,28 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/** One line of the chat, in the order it happened. */
+export interface Line {
+	who: "you" | "ted";
+	text: string;
+}
+
 export interface Entry {
 	title: string;
-	prompt: string;
-	response: string;
+	summary: string; // a third-person session note
 	takeaways: string[];
+	conversation: Line[]; // to and fro, as it was said
+}
+
+const NOTE_FOOTER = "_Written automatically by Ted, a journaling companion. It is a note to self, not a clinical record._";
+
+/** "**You:** ..." and "**Ted:** ..." as separate paragraphs, so the back-and-forth reads like a script. */
+export const formatConversation = (c: Line[]): string => c.map((l) => `**${l.who === "you" ? "You" : "Ted"}:** ${l.text.trim()}`).join("\n\n");
+
+/** Entries saved before this layout had prompt/response blocks: fold them into the conversation so they still send. */
+function normalize(e: any): Entry {
+	if (Array.isArray(e.conversation)) return e as Entry;
+	return { title: e.title, summary: e.summary ?? "", takeaways: e.takeaways ?? [], conversation: [{ who: "you", text: String(e.prompt ?? "") }, { who: "ted", text: String(e.response ?? "") }].filter((l) => l.text) };
 }
 
 /** Runs `python3 -m apollo_life <tool> <op>` with JSON on stdin; injectable so tests need no AppFlowy. */
@@ -32,7 +49,8 @@ export const run: Runner = (tool, op, args) => {
 };
 
 let seq = 0; // keeps same-millisecond entries in order
-const toArgs = (e: Entry) => ({ kind: "llm_therapy", title: e.title, sections: { prompt: e.prompt, response: e.response, takeaways: e.takeaways } });
+/** AppFlowy layout: Summary (the page body), then Takeaways, then the Conversation. */
+const toArgs = (e: Entry) => ({ kind: "llm_therapy", title: e.title, sections: { body: `## Summary\n\n${e.summary}\n\n${NOTE_FOOTER}`, takeaways: e.takeaways, conversation: formatConversation(e.conversation) } });
 
 const p2 = (n: number) => String(n).padStart(2, "0");
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "chat";
@@ -42,7 +60,7 @@ function saveLocal(e: Entry, ref: string | undefined, dir: string): { where: "lo
 	const now = new Date();
 	const file = ref ?? join(dir, "journal", String(now.getFullYear()), p2(now.getMonth() + 1), p2(now.getDate()), `${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}-${slug(e.title)}.md`);
 	mkdirSync(join(file, ".."), { recursive: true });
-	writeFileSync(file, `# ${e.title}\n\n## Initial Prompt\n\n${e.prompt}\n\n## Response\n\n${e.response}\n\n## Takeaways\n\n${e.takeaways.map((t) => `- ${t}`).join("\n")}\n`);
+	writeFileSync(file, `# ${e.title}\n\n## Summary\n\n${e.summary}\n\n${NOTE_FOOTER}\n\n## Takeaways\n\n${e.takeaways.map((t) => `- ${t}`).join("\n")}\n\n## Conversation\n\n${formatConversation(e.conversation)}\n`);
 	return { where: "local", ref: file };
 }
 
@@ -73,7 +91,7 @@ export function flush(runner: Runner | undefined = defaultRunner(), dir = stateD
 	}
 	let sent = 0;
 	for (const f of files) {
-		const e = JSON.parse(readFileSync(join(box, f), "utf8")) as Entry;
+		const e = normalize(JSON.parse(readFileSync(join(box, f), "utf8")));
 		if (!runner("journal", "create", toArgs(e)).ok) break; // still down: keep the rest, in order
 		rmSync(join(box, f));
 		sent++;
@@ -124,10 +142,4 @@ export function recall(n = 3, runner: Runner | undefined = defaultRunner(), dir 
 		const takeaways = takeawaysOf(String(g.data?.body ?? ""));
 		return [{ title: r.title, themes: themesOf(takeaways), takeaways }];
 	});
-}
-
-/** Several turns become "1. ... 2. ..." so the Initial Prompt and Response sections keep their order; one turn stays plain. */
-export function numbered(parts: string[]): string {
-	const p = parts.map((x) => x.trim()).filter(Boolean);
-	return p.length <= 1 ? (p[0] ?? "") : p.map((x, i) => `${i + 1}. ${x.replace(/\n+/g, " ")}`).join("\n");
 }

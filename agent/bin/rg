@@ -1,0 +1,3 @@
+#!/bin/sh
+# Ted has no file tools. This stub only stops pi from printing a "not found, skipping download" notice at startup.
+exit 1

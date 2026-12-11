@@ -6,13 +6,15 @@
  * the local LLM for the two open sentences a plan leaves (lib/render.ts), checking what comes back.
  * Commands: /mood /save /recall. Journal: AppFlowy through apollo_life (lib/journal.ts). Logs: lib/log.ts.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { type AssistantMessage, type Context, createAssistantMessageEventStream, type Model } from "@mariozechner/pi-ai";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
-import { BASELINE, DIAL_NAMES, type Dials, replay, summarize } from "./lib/engine.ts";
+import { BASELINE, DIAL_NAMES, type Dials, facts, replay, summarize } from "./lib/engine.ts";
 import type { Grudges } from "./lib/guard.ts";
-import { flush, numbered, recall, save, stateDir } from "./lib/journal.ts";
+import { flush, type Line, lifeRoot, recall, save, stateDir } from "./lib/journal.ts";
+import { sessionNote } from "./lib/note.ts";
 import { background, linksIn, type Page, readPage, type Reader } from "./lib/read.ts";
 import { perceive } from "./lib/lexicon.ts";
 import { type LogEvent, makeLogger } from "./lib/log.ts";
@@ -74,6 +76,18 @@ let reader: Reader = readPage;
 export const setReader = (f: Reader) => {
 	reader = f;
 };
+
+/** The welcome: what Ted is, what to do, where the journal goes, and that he is not a therapist. */
+export function intro(): string {
+	const dest = lifeRoot() ? "your AppFlowy journal" : join(stateDir(), "journal").replace(homedir(), "~");
+	return [
+		"Hi, I'm Ted. Just talk to me, no commands needed.",
+		"  - I listen, I tell you what I really think, and I keep it short unless you need more.",
+		`  - When you leave (Ctrl+D), I save our chat to ${dest}: a short note plus the conversation.`,
+		"  - /save saves now   /recall shows past chats   /read <link> lets me read a page of your journal   /mood shows my mood   /ted shows this again",
+		"Everything stays on this computer. I'm a friend with a notebook, not a therapist. If things ever get heavy, please talk to a real person too.",
+	].join("\n");
+}
 
 export default function (pi: ExtensionAPI) {
 	let log: (e: LogEvent) => void = () => undefined;
@@ -154,8 +168,11 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (e, ctx) => {
 		sessionId = ctx.sessionManager.getSessionId();
+		saved = readJson(join(stateDir(), "seeds", `${sessionId}.saved.json`), saved);
 		log = makeLogger(sessionId);
-		ctx.ui.notify("Ted here. I'm a journaling buddy, not a therapist, and everything stays on this machine. /save writes today to your journal.", "info");
+		const first = !existsSync(join(stateDir(), "welcomed"));
+		ctx.ui.notify(first ? intro() : "Ted here. Just talk. (/ted for tips, Ctrl+D to leave and save the chat)", "info");
+		if (first) writeJson(join(stateDir(), "welcomed"), { at: Date.now() });
 		const sent = flush();
 		if (sent) ctx.ui.notify(`Sent ${sent} earlier entr${sent === 1 ? "y" : "ies"} to AppFlowy.`, "info");
 		past = recall(3);
@@ -183,6 +200,11 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	pi.registerCommand("ted", {
+		description: "Show what Ted can do",
+		handler: async (_a, ctx) => ctx.ui.notify(intro(), "info"),
+	});
+
 	pi.registerCommand("recall", {
 		description: "Show the takeaways from your last few chats with Ted",
 		handler: async (_a, ctx) => {
@@ -193,31 +215,37 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	/** Write (or update) this session's journal entry. Returns where it went, or "skip" when there is nothing worth keeping. */
-	function saveSession(ctx: { sessionManager: { getBranch(): any[] } }, auto: boolean): "appflowy" | "outbox" | "local" | "skip" {
+	async function saveSession(ctx: { sessionManager: { getBranch(): any[] } }, auto: boolean): Promise<"appflowy" | "outbox" | "local" | "skip"> {
 		const msgs = ctx.sessionManager.getBranch().flatMap((e) => (e.type === "message" && (e.message.role === "user" || e.message.role === "assistant") ? [{ role: e.message.role as string, text: textOf(e.message.content), at: (e.message as Msg).timestamp ?? Date.now() }] : []));
 		const mine = msgs.filter((m) => m.role === "user");
 		if (!mine.length || mine.length === saved.turns) return "skip";
 		const { mem } = replay(mine.map((m) => ({ text: m.text, at: m.at })), perceive, (at) => ({ dials: readDials(), hour: new Date(at).getHours(), past }), seedFor(sessionId));
 		if (auto && !Object.keys(mem.themes).length && !Object.keys(mem.emotions).length && mine.length < 3) return "skip"; // a hello is not a journal entry
 		const s = summarize(mem);
+		const conversation: Line[] = msgs.map((m) => ({ who: m.role === "user" ? "you" : "ted", text: m.text }));
+		const note = await sessionNote(conversation, facts(mem), llm);
 		const date = new Date().toISOString().slice(0, 10);
-		const r = save({ title: `Ted · ${date} · ${s.topic}`, prompt: numbered(mine.map((m) => m.text)).slice(0, 4000), response: numbered(msgs.filter((m) => m.role === "assistant").map((m) => m.text)).slice(0, 6000), takeaways: s.takeaways }, saved.ref);
-		if (r.where !== "outbox") saved = { ref: r.ref ?? saved.ref, turns: mine.length };
-		log({ ev: "command", name: auto ? "autosave" : "save", result: r.where, title: s.topic, takeaways: s.takeaways, ref: r.ref });
+		const r = save({ title: `Ted · ${date} · ${s.topic}`, summary: note.text, takeaways: s.takeaways, conversation }, saved.ref);
+		if (r.where !== "outbox") {
+			saved = { ref: r.ref ?? saved.ref, turns: mine.length };
+			writeJson(join(stateDir(), "seeds", `${sessionId}.saved.json`), saved); // a resumed session updates the same entry
+		}
+		log({ ev: "command", name: auto ? "autosave" : "save", result: r.where, title: s.topic, takeaways: s.takeaways, ref: r.ref, note: { source: note.source, tries: note.tries, words: note.text.split(/\s+/).length } });
 		return r.where;
 	}
 
 	pi.registerCommand("save", {
 		description: "Write this chat to your AppFlowy Journal now (Ted also does it when you exit)",
 		handler: async (_a, ctx) => {
-			const where = saveSession(ctx, false);
+			ctx.ui.notify("Writing your journal entry...", "info");
+			const where = await saveSession(ctx, false);
 			ctx.ui.notify(where === "skip" ? "Nothing new to save." : where === "appflowy" ? "Saved to your AppFlowy Journal." : where === "local" ? "Saved to your journal folder." : "AppFlowy is not reachable: kept in the outbox, I will resend next session.", where === "outbox" ? "warning" : "info");
 		},
 	});
 
 	pi.on("session_shutdown", async (_e, ctx) => {
 		if (process["env"].TED_AUTOSAVE === "0") return;
-		const where = saveSession(ctx, true);
+		const where = await saveSession(ctx, true);
 		if (where !== "skip") ctx.ui.notify(where !== "outbox" ? "Saved this chat to your journal." : "AppFlowy is not reachable: kept in the outbox.", "info");
 	});
 

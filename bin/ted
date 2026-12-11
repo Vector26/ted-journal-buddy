@@ -1,12 +1,49 @@
 #!/usr/bin/env bash
 # ted: a private journaling friend in your terminal. Everything runs on your machine.
-#   ted                interactive.  Commands: /read /save /recall /mood
-# Settings (all optional) live in ~/.config/ted/env, see the README: TED_LLM_URL, TED_MODEL, TED_LIFE_ROOT, TED_AUTOSAVE.
+#   ted            talk to Ted (the first time, a one-minute setup finds your model for you)
+#   ted setup      run the setup again (switch model, etc.)
+#   ted doctor     check that everything works, and say how to fix what doesn't
+#   ted help       short guide
+# Settings (all optional) live in ~/.config/ted/env, see the README.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-command -v pi >/dev/null 2>&1 || { echo "ted needs pi (the terminal shell it runs in): see the README, step 1" >&2; exit 1; }
 ENV_FILE="${TED_ENV:-$HOME/.config/ted/env}"
-# The file only fills in what is not already set, so `TED_LIFE_ROOT=/elsewhere ted` (and the tests) always win.
+
+case "${1:-}" in
+  setup)  exec python3 "$ROOT/ted_setup.py" setup ;;
+  doctor) exec python3 "$ROOT/ted_setup.py" doctor ;;
+  help|-h|--help)
+    cat <<'HELP'
+
+  Ted: a private journaling friend. Everything stays on your computer.
+
+    ted            start talking (type, press Enter; Ctrl+D to leave and save the chat)
+    ted setup      choose or change the model Ted uses
+    ted doctor     health check, with how to fix anything that's off
+    ted-log        read back what Ted did and why, for any day
+    ted-mood       see or change Ted's mood
+
+  Inside the chat:  /save  /recall  /read <link>  /mood  /ted (this list again)
+
+HELP
+    exit 0 ;;
+esac
+
+command -v pi >/dev/null 2>&1 || {
+  echo "" >&2
+  echo "  Ted lives inside a small terminal app called pi, and it isn't installed yet." >&2
+  echo "  Install it with:   npm install -g @mariozechner/pi-coding-agent    (needs Node.js: https://nodejs.org)" >&2
+  echo "  Then run ted again. Run 'ted doctor' any time for a check-up." >&2
+  echo "" >&2
+  exit 1
+}
+
+# First time in a real terminal: a short, friendly setup before the chat begins.
+if [ ! -f "$ENV_FILE" ] && [ -t 0 ] && [ -t 1 ] && [ -z "${TED_NO_SETUP:-}" ]; then
+  python3 "$ROOT/ted_setup.py" setup || true
+fi
+
+# The settings file only fills in what is not already set, so `TED_LIFE_ROOT=/elsewhere ted` (and the tests) always win.
 if [ -f "$ENV_FILE" ]; then
   while IFS="=" read -r k v; do
     case "$k" in ""|\#*) continue ;; esac
@@ -14,7 +51,9 @@ if [ -f "$ENV_FILE" ]; then
   done < "$ENV_FILE"
 fi
 URL="${TED_LLM_URL:-http://127.0.0.1:8080/v1/chat/completions}"
-curl -sf -m 3 "${URL%/chat/completions}/models" >/dev/null || echo "ted: no model answering at ${URL%/chat/completions}; I will use my written fallbacks until it is back" >&2
+if ! curl -sf -m 3 "${URL%/chat/completions}/models" >/dev/null; then
+  echo "  (No model is answering at ${URL%/chat/completions}. I'll use my written backup lines until one is. 'ted doctor' shows how to fix it.)" >&2
+fi
 export PI_CODING_AGENT_DIR="${TED_AGENT_DIR:-$ROOT/agent}" PI_TELEMETRY=0
 exec pi --no-extensions --no-skills --no-prompt-templates --no-themes --no-tools --offline \
   -e "$ROOT/extensions/ted.ts" --provider ted --model engine "$@"

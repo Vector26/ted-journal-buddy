@@ -141,6 +141,20 @@ export function summarize(mem: Memory): { topic: string; takeaways: string[] } {
 	return { topic: topic.charAt(0).toUpperCase() + topic.slice(1), takeaways };
 }
 
+/** What the engine knows about the whole conversation, in plain words, for the session note. */
+const third = (l: string) => l.replace(/\byourself\b/g, "themselves").replace(/\byour\b/g, "their").replace(/\byou\b/g, "they");
+
+export function facts(mem: Memory): { themes: string[]; emotions: string[]; person: string; ownedPart: boolean; openQuestion: string } {
+	const ranked = (rec: Record<string, number>) => Object.entries(rec).sort((a, b) => b[1] - a[1] || rank(a[0]) - rank(b[0])).map(([k]) => k);
+	return {
+		themes: ranked(mem.themes).slice(0, 3).map((k) => third(label(k))),
+		emotions: ranked(mem.emotions).slice(0, 3).map((k) => third(label(k))),
+		person: top(mem.persons),
+		ownedPart: mem.selfBlame > 0,
+		openQuestion: mem.lastProbe,
+	};
+}
+
 /** One turn. Pure: the same (memory, features, context) always give the same plan. */
 export function step(prev: Memory, f: Features, ctx: Ctx): { plan: Plan; mem: Memory } {
 	const mem: Memory = structuredClone(prev);

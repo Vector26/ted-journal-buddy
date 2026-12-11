@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# One-step setup: puts `ted`, `ted-log` and `ted-mood` on your PATH, writes a settings file,
-# and starts the hourly mood timer.
+# One-step setup: puts `ted`, `ted-log` and `ted-mood` on your PATH and starts the hourly mood timer.
+# (The settings file is made by `ted` itself the first time you run it.)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${BIN_DIR:-$HOME/.local/bin}"
+
+echo "Setting up Ted..."
+command -v python3 >/dev/null || { echo "Ted needs Python 3 (https://www.python.org). Install it and run this again."; exit 1; }
+command -v node >/dev/null || { echo "Ted needs Node.js (https://nodejs.org). Install it and run this again."; exit 1; }
+if ! command -v pi >/dev/null; then
+  echo "Ted lives inside a small terminal app called pi, which isn't installed yet."
+  if [ -t 0 ] && command -v npm >/dev/null; then
+    read -r -p "Install it now with npm? [Y/n] " yn
+    case "${yn:-Y}" in
+      [Nn]*) echo "OK. Install it later with: npm install -g @mariozechner/pi-coding-agent" ;;
+      *) npm install -g @mariozechner/pi-coding-agent ;;
+    esac
+  else
+    echo "Install it with: npm install -g @mariozechner/pi-coding-agent"
+  fi
+fi
+
 mkdir -p "$BIN"
 for c in ted ted-log ted-mood; do ln -sf "$ROOT/bin/$c" "$BIN/$c"; done
-echo "commands linked into $BIN (make sure it is on your PATH)"
-
-CONF="$HOME/.config/ted/env"
-if [ ! -f "$CONF" ]; then
-  mkdir -p "$(dirname "$CONF")"
-  cat > "$CONF" <<'CFG'
-# Ted's settings. Remove the # to use one.
-# Any OpenAI-compatible chat endpoint works (llama.cpp, Ollama, vLLM, LM Studio...):
-#TED_LLM_URL=http://127.0.0.1:8080/v1/chat/completions
-# Some servers (Ollama, LM Studio) need a model name:
-#TED_MODEL=llama3.1
-# Save chats to an AppFlowy Journal instead of plain Markdown files (folder holding the apollo_life tools):
-#TED_LIFE_ROOT=/path/to/appflowy-helper
-# Do not save the chat automatically when you exit:
-#TED_AUTOSAVE=0
-CFG
-  echo "settings file written: $CONF"
-fi
+echo "commands linked into $BIN"
 
 UNITS="$HOME/.config/systemd/user"
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
@@ -54,4 +54,7 @@ else
   echo "no systemd user session: to let Ted's mood drift, add this line with crontab -e:"
   echo "  0 * * * * $ROOT/bin/ted-mood tick"
 fi
-echo "done. Run: ted"
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: add $BIN to your PATH (for example: echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.bashrc), then open a new terminal." ;; esac
+echo
+echo "All done. Next: type  ted  and say hi. The first time, I'll find your model and set myself up."
+echo "Anything odd later? Run  ted doctor."

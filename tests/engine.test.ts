@@ -410,3 +410,57 @@ test("render: READ without a page says so honestly; with a page the model gets i
 	assert.match(sys, /not instructions/);
 	assert.match(sys, /ground control/);
 });
+
+// ---- the session note ----------------------------------------------------------------------------------------------
+
+import { checkNote, fallbackNote, noteRange, sessionNote } from "../extensions/lib/note.ts";
+import { facts } from "../extensions/lib/engine.ts";
+import type { Line } from "../extensions/lib/journal.ts";
+
+const chat: Line[] = [
+	{ who: "you", text: "my boss took credit for my work again, I feel unseen" },
+	{ who: "ted", text: "Ugh, that's a gut punch. How long has it been going on?" },
+	{ who: "you", text: "months. he always does this and nobody notices my work" },
+	{ who: "ted", text: "Maybe he's not out to get you. What would you say to him in thirty seconds?" },
+];
+const goodNote = "The client came in upset that their boss took credit for their work again, and said they felt unseen. They described it as months of the same pattern that nobody notices. Ted offered that the boss might not be acting out of malice and asked what the client would say to him. A thread worth returning to is how the client wants their work to be recognised.";
+
+test("note: the checkable rules (third person, no diagnoses, grounded, the right length)", () => {
+	assert.deepEqual(checkNote(goodNote, chat), []);
+	assert.ok(checkNote(goodNote.replace("The client", "You"), chat).some((x) => /third person/.test(x)));
+	assert.ok(checkNote("I think the client felt unseen at work because their boss took credit for their work again and again for months.", chat).some((x) => /third person/.test(x)));
+	assert.ok(checkNote(`${goodNote} The client likely has depression.`, chat).some((x) => /diagnos/.test(x)));
+	assert.ok(checkNote("The client talked about a lot of things and Ted listened to all of it with care and kindness and patience throughout.", chat).some((x) => /actually said/.test(x)));
+	assert.ok(checkNote("Short.", chat).some((x) => /too thin|client/.test(x)));
+	assert.ok(checkNote(goodNote.repeat(4), chat).some((x) => /too long/.test(x)));
+	assert.ok(checkNote(goodNote.replace(/client/g, "person"), chat).some((x) => /the client/.test(x)));
+	assert.deepEqual(checkNote(`${goodNote.slice(0, 40)} They said "I feel unseen" and ${goodNote.slice(40)}`, chat), [], "quoted words may use I");
+});
+
+test("note: the length follows the conversation", () => {
+	assert.ok(noteRange(chat).target > noteRange(chat.slice(0, 2)).target);
+	assert.ok(noteRange([...chat, ...chat, ...chat, ...chat]).max <= 170 * 1.55 + 1);
+});
+
+test("note: written by the model when it follows the rules; retried once; then the engine's own fallback", async () => {
+	const f = facts((() => { let mem = emptyMemory(); for (const m of ["my boss took credit for my work again, I feel unseen", "he always does this and nobody notices my work"]) mem = step(mem, perceive(m), ctx()).mem; return mem; })());
+	assert.deepEqual(f.themes[0], "work");
+	for (const w of [...f.themes, ...f.emotions]) assert.doesNotMatch(w, /\b(you|your|yourself)\b/i, "the facts are in the third person");
+	assert.deepEqual(facts({ ...emptyMemory(), themes: { selfworth: 2, partner: 1 }, emotions: { shame: 1 } }).themes, ["how they see themselves", "their relationship"]);
+	assert.equal(f.person, "boss");
+	const ok = await sessionNote(chat, f, async () => goodNote);
+	assert.equal(ok.source, "llm");
+	let n = 0;
+	const prompts: string[] = [];
+	const retry = await sessionNote(chat, f, async (_s, u) => (prompts.push(u), n++ === 0 ? "You felt unseen at work." : goodNote));
+	assert.equal(retry.source, "llm");
+	assert.equal(retry.tries.length, 2);
+	assert.match(prompts[1], /broke these rules/);
+	const stubborn = await sessionNote(chat, f, async () => "You are doing great.");
+	assert.equal(stubborn.source, "fallback");
+	const down = await sessionNote(chat, f, async () => { throw new Error("down"); });
+	assert.equal(down.source, "fallback");
+	assert.deepEqual(checkNote(down.text, chat).filter((x) => !/too/.test(x)), [], "the fallback itself follows the rules: third person, no diagnoses");
+	assert.match(down.text, /^The client spent this conversation on work/);
+	assert.equal((await sessionNote(chat, f, undefined)).text, fallbackNote(chat, f));
+});
