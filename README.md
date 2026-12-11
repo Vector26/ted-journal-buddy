@@ -9,7 +9,7 @@
 ![runs locally](https://img.shields.io/badge/runs-100%25%20locally-2ea44f)
 ![works with](https://img.shields.io/badge/works%20with-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-blue)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
-![tests](https://img.shields.io/badge/tests-133%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-134%20passing-brightgreen)
 
 </div>
 
@@ -366,7 +366,7 @@ If you're thinking about hurting yourself, please talk to a real person now. Ted
 ## For tinkerers
 
 ```bash
-./scripts/test.sh          # 133 tests: rules, safety, replies, saving, reading, closing the window in a real terminal, the whole app with a pretend model
+./scripts/test.sh          # 134 tests: rules, safety, replies, saving, reading, closing the window in a real terminal, the whole app with a pretend model
 python3 eval/run.py -v     # 24 real conversations against your actual model
 bash eval/teardown.sh      # the safety/grief/abuse/voice scenarios, printed turn by turn, against your actual model
 ```
