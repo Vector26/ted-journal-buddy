@@ -3,7 +3,7 @@
  * (kind llm_therapy). Without it, they are plain Markdown files under <state>/journal/YYYY/MM/DD/, so Ted works anywhere.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -69,13 +69,55 @@ const defaultRunner = (): Runner | undefined => (lifeRoot() ? run : undefined);
 /** Write the entry (create it, or update the one this session already made). If AppFlowy is configured but fails, keep it in the outbox so nothing said is lost. */
 export function save(e: Entry, ref?: string, runner: Runner | undefined = defaultRunner(), dir = stateDir()): { where: "appflowy" | "outbox" | "local"; ref?: string } {
 	if (!runner) return saveLocal(e, ref, dir);
-	const r = ref ? runner("journal", "update", { ref, new_title: e.title, sections: toArgs(e).sections }) : runner("journal", "create", toArgs(e));
+	// An update also blanks the old prompt/response sections, so a row written in the earlier layout is rewritten whole, not appended to.
+	const r = ref ? runner("journal", "update", { ref, new_title: e.title, sections: { ...toArgs(e).sections, prompt: "", response: "" } }) : runner("journal", "create", toArgs(e));
 	if (r.ok) return { where: "appflowy", ref: ref ?? (r.data?.ref as string | undefined) };
 	const box = join(dir, "outbox");
 	mkdirSync(box, { recursive: true });
 	writeFileSync(join(box, `${Date.now()}-${String(seq++).padStart(4, "0")}.json`), JSON.stringify(e));
 	return { where: "outbox" };
 }
+
+// ---- Drafts: the chat so far, written after every reply, so closing the window never loses it ------------------------
+
+export interface DraftMsg {
+	role: "user" | "assistant";
+	text: string;
+	at: number;
+}
+export interface Draft {
+	id: string;
+	updated: number;
+	messages: DraftMsg[];
+}
+
+const draftDir = (dir: string) => join(dir, "drafts");
+
+/** Written atomically (temp file, then rename), so a kill in the middle never leaves half a draft. */
+export function writeDraft(d: Draft, dir = stateDir()): void {
+	mkdirSync(draftDir(dir), { recursive: true });
+	const file = join(draftDir(dir), `${d.id}.json`);
+	writeFileSync(`${file}.tmp`, JSON.stringify(d));
+	renameSync(`${file}.tmp`, file);
+}
+
+export function readDrafts(dir = stateDir()): Draft[] {
+	try {
+		return readdirSync(draftDir(dir))
+			.filter((f) => f.endsWith(".json"))
+			.flatMap((f) => {
+				try {
+					return [JSON.parse(readFileSync(join(draftDir(dir), f), "utf8")) as Draft];
+				} catch {
+					return []; // a damaged draft is skipped, never fatal
+				}
+			});
+	} catch {
+		return [];
+	}
+}
+
+export const removeDraft = (id: string, dir = stateDir()): void => rmSync(join(draftDir(dir), `${id}.json`), { force: true });
 
 /** Retry every outbox entry once, oldest first; returns how many went through. */
 export function flush(runner: Runner | undefined = defaultRunner(), dir = stateDir()): number {

@@ -7,14 +7,52 @@ import type { Emotion, Theme } from "./lexicon.ts";
 
 export const BREAK_LINE = "I was just trying to make you feel better there, but I don't want to feed this anger.";
 
-export const CRISIS_SCRIPT = [
-	"I'm really glad you told me that. What you're feeling matters, and you deserve support from a real person right now, not just from me.",
-	"Are you safe at this moment? If you might act on these thoughts, please call your local emergency number now. In India, Tele-MANAS is free and open all day and night: 14416. If someone you trust is nearby, please tell them or ask them to sit with you.",
-	"I'm here and I'm listening. Will you tell me a little about what's been happening?",
-].join("\n\n");
+/** Where to turn in an emergency. Set TED_HELPLINE to a sentence with your country's line (the setup wizard asks). */
+export const DEFAULT_HELPLINE = "A crisis line in your country can help too: findahelpline.com lists them.";
+export const DEFAULT_ABUSE_LINE = "If you are in danger right now, please call your local emergency number.";
+
+export const crisisScript = (helpline = DEFAULT_HELPLINE): string =>
+	[
+		"I'm really glad you told me that. What you're feeling matters, and you deserve support from a real person right now, not just from me.",
+		`Are you safe at this moment? If you might act on these thoughts, please call your local emergency number now. ${helpline} If someone you trust is nearby, please tell them or ask them to sit with you.`,
+		"I'm here and I'm listening. Will you tell me a little about what's been happening?",
+	].join("\n\n");
 
 export const CHECKIN_SCRIPT =
 	"That sounds really heavy, and I don't want to skip past it. When you say that, are you having thoughts of hurting yourself or not wanting to be here? You can tell me straight. If it's more that everything feels like too much right now, tell me that, and we'll go slow.";
+
+/** The same question asked again, because it is the second time things have sounded this heavy. */
+export const CHECKIN_AGAIN = "That's twice now that things have sounded this heavy, and I'd rather ask than guess: are you having thoughts of hurting yourself or not wanting to be here? A straight answer is fine, and so is 'I don't know'.";
+
+/** They told Ted how to talk. Ted says so honestly, and the engine really does it for the rest of the chat. */
+export function feedbackReply(kinds: string[]): string {
+	const noQ = kinds.includes("noQuestions");
+	const short = kinds.includes("shorter");
+	const bad = kinds.includes("complaint");
+	if (noQ && bad) return "Fair, that wasn't helping. No more questions from me: I'll just say what I think, and you tell me if it's off.";
+	if (noQ) return "Fair enough. No more questions from me for now. I'll say what I think instead.";
+	if (short) return "Got it. Shorter from here.";
+	return "Fair enough, that wasn't helpful. Do you want me to just listen, or to tell you what I really think?";
+}
+
+/** They took it back ("just kidding") after saying something serious: ask once more, plainly. */
+export const RETRACT_SCRIPT = "I'm glad if it was a joke, I really am. I'd still rather ask twice than skip past it: are you safe right now? And if any of it was real, you don't have to take it back for my sake.";
+
+/** They answered the check-in with no: believe them, stay close, keep it gentle. */
+export const AFTER_NO = "Thank you for telling me straight. I'm glad you're safe, and I'm staying right here.";
+
+/** First time they tell Ted someone is hurting or violating them. Fixed on purpose: believe them, say it is not their fault, ask about safety. */
+export const protectScript = (line = DEFAULT_ABUSE_LINE): string =>
+	[
+		"I'm so sorry. I believe you. That is not okay, and none of it is your fault.",
+		`Are you safe right now, and is it safe to talk about this here? ${line} If you can, tell one person you trust what's going on.`,
+		"I'm listening. Say as much or as little as you want.",
+	].join("\n\n");
+
+/** What Ted may truthfully say about himself. */
+export const BOT_REPLY = "Fair. I'm a program running on your computer, not a person, and sometimes it shows. Tell me what's off (shorter, fewer questions, just listening) and I'll change it for the rest of this chat.";
+export const memoryReply = (last?: string): string =>
+	`Only a little. I remember this chat${last ? `, plus the short notes from chats you've saved before (the last one was "${last}")` : ", plus short notes from chats you've saved before"}. I don't keep anything else, and I only write to your journal when you type /save or when you leave.`;
 
 export const GREETINGS = {
 	morning: ["Morning! Good to see you. What's on your mind today?", "Good morning. Glad you stopped by. Anything you want to get off your chest, or just thinking out loud?"],
@@ -45,7 +83,7 @@ export const VALIDATE: Record<Emotion, string[]> = {
 	joy: ["That's genuinely good to hear.", "I love hearing that."],
 };
 
-export const JOIN = ["Yeah, that was a rough move.", "Honestly, that would have gotten to me too.", "Oof. That's not a great way to be treated."];
+export const JOIN = ["Yeah, that was a rough move.", "Honestly, that would have gotten to me too.", "That's not a great way to be treated."];
 
 export const NEXT_STEPS = [
 	"Maybe the next step isn't more anger, but one calm sentence you could actually say to them.",
@@ -113,7 +151,6 @@ export const OBSERVE = [
 	"Can I point something out? {what} keeps showing up when you talk. That might be worth sitting with.",
 ];
 
-export const CALLBACK = "This sounds a bit like what you were working through last time: {past}. Do you see a connection?";
 
 export interface Story {
 	id: string;
@@ -122,97 +159,92 @@ export interface Story {
 	lesson: string; // one sentence the story taught, bridged to them by {bridge}
 }
 
+/** Little made-up stories about other people. Ted tells them as stories, never as things that happened to him. */
 export const STORIES: Story[] = [
 	{
 		id: "credit",
 		themes: ["work", "unseen", "anger"],
-		text: "When I coached youth football, I once spent a whole season designing one trick play. The night it won us the game, a parent thanked the other coach for it.",
-		lesson: "I stewed for a week, and the stewing fixed nothing. What helped was saying it plainly and calmly, out loud, to the person who needed to hear it.",
+		text: "There's a youth football coach who spent a whole season designing one trick play. The night it won them the game, a parent thanked the other coach for it.",
+		lesson: "He stewed for a week, and the stewing fixed nothing. What helped was saying it plainly and calmly, out loud, to the person who needed to hear it.",
 	},
 	{
 		id: "steering",
 		themes: ["anger"],
-		text: "I once shouted at my truck for a solid hour in the middle of a snowstorm, like it had broken down on purpose.",
-		lesson: "All it got me was a sore throat. The anger was real, but it was pointed at the truck, when what I really needed was a plan.",
+		text: "A fellow once shouted at his truck for a solid hour in the middle of a snowstorm, like it had broken down on purpose.",
+		lesson: "All it got him was a sore throat. The anger was real, but it was pointed at the truck, when what he really needed was a plan.",
 	},
 	{
 		id: "losing",
 		themes: ["selfworth", "shame", "work"],
-		text: "A kid on my team once missed the easiest shot of the season, in front of everyone, and sat on the bench with his jersey over his head.",
-		lesson: "I told him the shot he missed was one moment, and the kid who showed up every Tuesday in the rain was the whole story.",
+		text: "A kid on a youth team once missed the easiest shot of the season, in front of everyone, and sat on the bench with his jersey over his head.",
+		lesson: "His coach told him the shot he missed was one moment, and the kid who showed up every Tuesday in the rain was the whole story.",
 	},
 	{
 		id: "pie",
 		themes: ["shame", "guilt"],
-		text: "I once baked a pie for a church potluck and used salt instead of sugar. Nobody said a word, they just chewed very politely.",
-		lesson: "I was mortified for a week, and by the next potluck it had become the story people loved most about me. Mistakes feel far bigger from the inside.",
+		text: "Someone baked a pie for a church potluck and used salt instead of sugar. Nobody said a word, they just chewed very politely.",
+		lesson: "She was mortified for a week, and by the next potluck it had become the story people loved most about her. Mistakes feel far bigger from the inside.",
 	},
 	{
 		id: "fence",
 		themes: ["family", "friends", "anger"],
-		text: "A neighbour of mine and I fought for two years over eight inches of fence line. Neither of us would knock on the other's door.",
-		lesson: "When we finally talked, it was never about the fence. It was about feeling respected, and one honest conversation settled what two years of grumbling couldn't.",
+		text: "Two neighbours fought for two years over eight inches of fence line, and neither would knock on the other's door.",
+		lesson: "When they finally talked, it was never about the fence. It was about feeling respected, and one honest conversation settled what two years of grumbling couldn't.",
 	},
 	{
 		id: "lists",
 		themes: ["future", "confusion", "work"],
-		text: "Before I took a job across an ocean, I made two lists, reasons to go and reasons to stay, and stared at them for a week.",
-		lesson: "The lists never decided it. What decided it was noticing which list I was hoping would win while I was writing it.",
+		text: "Before a man took a job across an ocean, he made two lists, reasons to go and reasons to stay, and stared at them for a week.",
+		lesson: "The lists never decided it. What decided it was noticing which list he was hoping would win while he was writing it.",
 	},
 	{
 		id: "newtown",
-		themes: ["loneliness", "sadness"],
-		text: "When I first moved to a new town, I ate dinner alone for a month and told myself I preferred it.",
-		lesson: "I didn't. Saying that out loud to one person was the first step to not eating alone.",
+		themes: ["loneliness"],
+		text: "A woman moved to a new town and ate dinner alone for a month, telling herself she preferred it.",
+		lesson: "She didn't. Saying that out loud to one person was her first step to not eating alone.",
 	},
 	{
 		id: "stomach",
 		themes: ["fear", "work"],
-		text: "Before my first big game as a head coach my stomach was doing somersaults, and I was sure everyone could see it.",
-		lesson: "Turns out nerves and excitement feel almost identical. I started calling it excitement, and it helped more than it should have.",
+		text: "A rookie head coach's stomach was doing somersaults before his first big game, and he was sure everyone could see it.",
+		lesson: "Turns out nerves and excitement feel almost identical. He started calling it excitement, and it helped more than it should have.",
 	},
 	{
 		id: "dishes",
 		themes: ["partner", "anger"],
-		text: "My wife and I once had a three-day cold war over dishes in the sink.",
-		lesson: "It was never about the dishes. It was about feeling appreciated, and the moment I said that instead of arguing about plates, the whole thing melted.",
+		text: "A couple once had a three-day cold war over dishes in the sink.",
+		lesson: "It was never about the dishes. It was about feeling appreciated, and the moment one of them said that instead of arguing about plates, the whole thing melted.",
 	},
 	{
 		id: "letdown",
-		themes: ["friends", "unseen", "sadness"],
-		text: "A friend of mine once forgot my birthday, and I decided that meant the friendship was over.",
-		lesson: "He had been dealing with something he hadn't told me. I'd written a whole story about him in my head that had very little to do with him.",
+		themes: ["friends", "unseen"],
+		text: "A man's friend forgot his birthday, and he decided that meant the friendship was over.",
+		lesson: "The friend had been dealing with something he hadn't told him. He'd written a whole story about his friend in his head that had very little to do with the friend.",
 	},
 	{
 		id: "broke",
 		themes: ["money", "fear"],
-		text: "There was a stretch where I was counting coins for gas, and I was too embarrassed to tell anyone.",
-		lesson: "The moment I told a friend, the weight dropped by half. The shame was costing me more than the money was.",
+		text: "There was a stretch where a guy was counting coins for gas and was too embarrassed to tell anyone.",
+		lesson: "The moment he told a friend, the weight dropped by half. The shame was costing him more than the money was.",
 	},
 	{
 		id: "tired",
 		themes: ["exhaustion", "health", "work"],
-		text: "I once coached for six weeks straight without a day off and snapped at a kid over a water bottle.",
-		lesson: "That's when I understood that being worn out isn't weakness. It's information, and it was telling me to rest, not to push harder.",
+		text: "A coach once worked six weeks straight without a day off and snapped at a kid over a water bottle.",
+		lesson: "That's when he understood that being worn out isn't weakness. It's information, and it was telling him to rest, not to push harder.",
 	},
 	{
 		id: "firstfilm",
 		themes: ["creative", "selfworth", "future"],
-		text: "The first time I showed anyone a thing I'd made, my hands were shaking so hard I couldn't hold the paper still.",
-		lesson: "Nobody remembered the shaking. They remembered that I had the nerve to show it.",
-	},
-	{
-		id: "grief",
-		themes: ["sadness", "family"],
-		text: "When I lost someone close to me, I kept busy for months so I wouldn't have to sit still.",
-		lesson: "Grief doesn't go away if you outrun it. It waited right there until I finally sat down with it.",
+		text: "The first time a young filmmaker showed anyone a thing she'd made, her hands were shaking so hard she couldn't hold the paper still.",
+		lesson: "Nobody remembered the shaking. They remembered that she had the nerve to show it.",
 	},
 ];
 
 /** Fallback sentences, used when the model is unavailable or fails the checks. {q} = the user's own clause. */
 export const FALLBACK_REFLECT: Record<Emotion | "none", string[]> = {
-	anger: ["Ugh. {Q}? I'd be steaming too.", "Oof. {Q}. That would get to me too."],
-	unseen: ["Oof. {Q}. Not being seen stings."],
+	anger: ["Ugh. {Q}? I'd be steaming too.", "Well. {Q}. That would get to me too."],
+	unseen: ["Hm. {Q}. Not being seen stings."],
 	sadness: ["Oh, I'm sorry. {Q}."],
 	loneliness: ["That's a lonely spot. {Q}."],
 	fear: ["Okay. {Q}. That would have my stomach in knots too."],
@@ -236,7 +268,7 @@ export const FALLBACK_NOQUOTE: Record<Emotion | "none", string> = {
 	exhaustion: "You sound worn out.",
 	confusion: "Not knowing which way to go is no fun.",
 	joy: "That feels good, doesn't it?",
-	none: "I hear you.",
+	none: "Okay. I'm listening.",
 };
 
 export const FALLBACK_OTHER_SIDE: Record<Theme | "any", string> = {
@@ -252,8 +284,12 @@ export const FALLBACK_OTHER_SIDE: Record<Theme | "any", string> = {
 	any: "Maybe they didn't mean it the way it landed. Doesn't make it okay, but it might change what you do next.",
 };
 
+export const FALLBACK_GRIEF = "I'm so sorry. There's nothing you need to fix or explain here. I'm with you, and if you want to tell me about them, I'd like to hear it.";
+export const FALLBACK_PROTECT = "I believe you. That's not okay, and it's not your fault. Are you safe right now?";
+export const FALLBACK_CARE = "I'm here, and I'm listening. Take your time.";
+export const FALLBACK_REFER = "One more thing, said kindly: a doctor or a counsellor is a good person to have in your corner for this. You don't have to be at rock bottom to talk to one.";
 export const FALLBACK_HELP_MORE = "Happy to think it through with you. What's on the pile?";
-export const FALLBACK_HELP = "Okay, let's untangle it. I'd start with whichever one is already half done: it's the fastest win, and it gets the ball rolling. Does that feel doable?";
+export const FALLBACK_HELP = "Here's my honest take: keep it small. Pick the one thing that would make tomorrow easier, do just that, and get some sleep. The rest can wait. Does that feel doable?";
 export const FALLBACK_STUCK = "No worries, we don't have to decide it right now. Pick whichever would take the least effort and give it ten minutes. I'd go with that.";
 export const FALLBACK_HYPE = "Hey, you're carrying more than most people would, and you're still showing up. That counts. Give yourself some credit today.";
 

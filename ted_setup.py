@@ -85,6 +85,10 @@ TEMPLATE = """\
 # Ted's settings. `ted setup` rewrites the first two; the rest are optional (remove the # to use one).
 TED_LLM_URL={url}
 TED_MODEL={model}
+# What Ted says in a crisis, one sentence with your country's line (he never invents a number):
+#TED_HELPLINE=In India, Tele-MANAS is free and open all day and night: 14416.
+# Where to turn if someone is hurting you (shown when you tell Ted about abuse):
+#TED_ABUSE_LINE=In India, the women's helpline is 181, and 112 is the emergency number.
 # Do not save the chat automatically when you leave:
 #TED_AUTOSAVE=0
 # Save chats to an AppFlowy Journal instead of plain Markdown files (folder holding the apollo_life tools):
@@ -92,10 +96,12 @@ TED_MODEL={model}
 """
 
 
-def write_config(path: Path, url: str, model: str) -> None:
+def write_config(path: Path, url: str, model: str, helpline: str = "") -> None:
     """Write the settings, keeping any other keys the person already set."""
     old = read_config(path)
-    extra = {k: v for k, v in old.items() if k not in ("TED_LLM_URL", "TED_MODEL")}
+    extra = {k: v for k, v in old.items() if k not in ("TED_LLM_URL", "TED_MODEL") and not (helpline and k == "TED_HELPLINE")}
+    if helpline:
+        extra["TED_HELPLINE"] = helpline
     path.parent.mkdir(parents=True, exist_ok=True)
     text = TEMPLATE.format(url=url, model=model or "ted")
     for k, v in extra.items():
@@ -128,7 +134,7 @@ def setup(inp=sys.stdin, out=sys.stdout, ports=None, path: Path | None = None) -
     """The first-run walk-through. Returns True when Ted is ready to talk (a model was chosen), False if skipped."""
     path = path or config_path()
     out.write("\n  Hi, I'm Ted. Let's get you set up. This takes about a minute and only happens once.\n\n")
-    out.write("  Step 1 of 1: a brain for me. I run on a language model that lives on your own computer.\n")
+    out.write("  Step 1 of 2: a brain for me. I run on a language model that lives on your own computer.\n")
     out.write("  Looking for one...\n\n")
     while True:
         servers = detect(ports)
@@ -150,8 +156,13 @@ def setup(inp=sys.stdin, out=sys.stdout, ports=None, path: Path | None = None) -
         model = s["models"][_choose(s["models"], "model", inp, out)]
     elif s["models"]:
         model = s["models"][0]
-    write_config(path, s["url"], model)
-    out.write(f"\n  Using {s['name']}{f' with {model}' if model else ''}. Saved to {path}.\n")
+    out.write(f"\n  Using {s['name']}{f' with {model}' if model else ''}.\n")
+    out.write("\n  Step 2 of 2: for the rare hard moment. If you are ever in crisis, which line should I point you to?\n")
+    out.write("  Type it as one sentence, for example:  In India, Tele-MANAS is free and open all day and night: 14416.\n")
+    out.write("  (Press Enter to skip. I never make up a number: without one I will only say 'call your local emergency number'.)\n")
+    helpline = _ask("  Your line:", "", inp, out) or ""
+    write_config(path, s["url"], model, helpline)
+    out.write(f"\n  Saved to {path}.\n")
     out.write("\n  All set. Just talk to me; I'll show you around once we start.\n\n")
     return True
 
@@ -188,6 +199,13 @@ def doctor(home: Path | None = None, ports=None) -> list[dict]:
         results.append(check("A model is answering", False, f"nothing at {base}", fix))
 
     results.append(check("Settings file", cfg_path.exists(), str(cfg_path) if cfg_path.exists() else "not created yet", "run `ted setup`"))
+    results.append(check(
+        "Crisis line",
+        bool(cfg.get("TED_HELPLINE")),
+        cfg.get("TED_HELPLINE") or "not set: in a crisis Ted can only say 'call your local emergency number'",
+        f"add one sentence with your country's line to {cfg_path}, e.g.  TED_HELPLINE=In India, Tele-MANAS is free and open all day and night: 14416.  (or run `ted setup`)",
+        optional=True,
+    ))
 
     state = Path(cfg.get("TED_STATE") or home / ".local/state/ted")
     if cfg.get("TED_LIFE_ROOT"):

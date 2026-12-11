@@ -171,3 +171,23 @@ def test_no_wizard_when_not_in_a_terminal(tmp_path):
     r = run_ted("-p", "hi there", env={"TED_LLM_URL": f"http://127.0.0.1:{closed_port()}/v1/chat/completions", "TED_STATE": str(tmp_path), "TED_AUTOSAVE": "0"})
     assert "Let's get you set up" not in r.stdout
     assert r.stdout.strip(), "Ted still answers (from his written lines) with the model down"
+
+
+def test_setup_asks_for_a_crisis_line_and_keeps_it(server, tmp_path):
+    cfg = tmp_path / "env"
+    line = "In India, Tele-MANAS is free: 14416."
+    assert s.setup(io.StringIO(f"{line}\n"), io.StringIO(), [(server.server_address[1], "Stub")], cfg) is True
+    assert s.read_config(cfg)["TED_HELPLINE"] == line
+    # running setup again and pressing Enter must not wipe it
+    assert s.setup(io.StringIO("\n"), io.StringIO(), [(server.server_address[1], "Stub")], cfg) is True
+    assert s.read_config(cfg)["TED_HELPLINE"] == line
+
+
+def test_doctor_notes_a_missing_crisis_line_without_failing(server, tmp_path, monkeypatch):
+    monkeypatch.delenv("TED_HELPLINE", raising=False)
+    monkeypatch.setenv("TED_ENV", str(tmp_path / "env"))
+    cfg = tmp_path / "env"
+    s.write_config(cfg, f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions", "m")
+    rows = {r["name"]: r for r in s.doctor(home=tmp_path, ports=[(server.server_address[1], "Stub")])}
+    assert rows["Crisis line"]["ok"] is False and rows["Crisis line"]["optional"] is True
+    assert "TED_HELPLINE" in rows["Crisis line"]["fix"]

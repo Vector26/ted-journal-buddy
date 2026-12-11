@@ -14,6 +14,7 @@ export interface Facts {
 	person: string; // who the talk was mostly about, "" if nobody
 	ownedPart: boolean; // the person named their own share of it
 	openQuestion: string; // the last question Ted asked: a thread to return to
+	quote?: string; // their most loaded sentence, in their own words
 }
 
 export interface Note {
@@ -31,6 +32,10 @@ export function noteRange(turns: Line[]): { min: number; target: number; max: nu
 	const target = Math.max(45, Math.min(170, 35 + you.length * 12 + Math.round(words / 12)));
 	return { min: Math.round(target * 0.5), target, max: Math.round(target * 1.55) };
 }
+
+/** Words that read feelings or effects into the chat rather than report it ("seemed to land well", "avoided", "validation"). */
+const INTERPRETIVE = /\b(seem(ed|s)|appear(ed|s)|avoid\w*|defensive\w*|deflect\w*|denial|resist\w*|minimi[sz]\w*|validat\w*|resonat\w*|receptive|landed|land well|opened up|breakthrough|progress|insight\w*|ambivalen\w*|underlying|subconscious|suppress\w*|projecting|projection|coping)\b/i;
+const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
 const DIAGNOSIS = /\b(depress(ion|ed disorder)|bipolar|ptsd|adhd|ocd|schizo\w*|borderline|anxiety disorder|panic disorder|disorder|diagnos\w*|clinical(ly)?|symptoms? of|suffers? from|patient)\b/i;
 
@@ -51,6 +56,14 @@ export function checkNote(text: string, turns: Line[]): string[] {
 	if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(t)) v.push("no emojis");
 	if (/\b(as an ai|language model)\b/i.test(t)) v.push("write the note, not a disclaimer");
 	if (!/\bclient\b/i.test(t)) v.push('refer to the person as "the client"');
+	if (INTERPRETIVE.test(unquoted)) v.push(`report only what was said: no "${unquoted.match(INTERPRETIVE)![0]}" (do not say how it landed or what it meant)`);
+	const everything = norm(turns.map((x) => x.text).join(" "));
+	const quotes = [...t.matchAll(/"([^"]+)"|“([^”]+)”/g)].map((m) => m[1] ?? m[2]);
+	if (!quotes.length) v.push('include one short direct quote from the client in double quotes, exactly as they said it');
+	const bad = quotes.find((q) => !everything.includes(norm(q)));
+	if (bad) v.push(`the quote "${bad}" is not in the conversation: quote exactly or not at all`);
+	const names = [...unquoted.matchAll(/(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b/g)].map((m) => m[1]).filter((w) => !["Ted", "The", "They", "Their", "Client"].includes(w) && !everything.includes(w.toLowerCase()));
+	if (names.length) v.push(`"${names[0]}" is not in the conversation: do not invent names or places`);
 	const said = new Set(contentWords(turns.filter((x) => x.who === "you").map((x) => x.text).join(" ")));
 	const used = contentWords(t).filter((w) => said.has(w));
 	if (said.size >= 4 && new Set(used).size < 2) v.push("stay with what was actually said: use the client's own subjects");
@@ -62,9 +75,9 @@ const SYSTEM = (turns: Line[], f: Facts) => {
 	return [
 		"You write the short session note a thoughtful counselor would jot down after a conversation, in the third person.",
 		'Call the person "the client" (then "they"). Call the companion "Ted". Never use I, you, we, my or your outside quotation marks.',
-		`Write one or two short paragraphs of about ${r.target} words (between ${r.min} and ${r.max}), in plain, kind, matter-of-fact English. Cover: what the client came in with; how they seemed, in the feelings they themselves named; what they worked out, avoided or pushed back on; what Ted offered and how it landed; and one thread worth returning to next time.`,
-		"Use only what the conversation shows. Do not invent details, do not diagnose or use clinical labels, do not give advice to the reader, no lists, no headings.",
-		`Notes from the rules engine (true, may help): subjects ${f.themes.join(", ") || "general"}; feelings ${f.emotions.join(", ") || "not clear"}; ${f.person ? `mostly about their ${f.person}; ` : ""}${f.ownedPart ? "the client acknowledged their own part. " : ""}${f.openQuestion ? `last open question from Ted: "${f.openQuestion}"` : ""}`,
+		`Write one or two short paragraphs of about ${r.target} words (between ${r.min} and ${r.max}), in plain, kind, matter-of-fact English. Cover: what the client came in with; the feelings they themselves named; what they said they worked out or decided; what Ted said; and one thread worth returning to next time.`,
+		'Include one short direct quote from the client, in double quotes, copied exactly. Report only what was said. Do not say how things "seemed", "landed" or "resonated", do not say what the client avoided or resisted, and do not use words like validation or insight. Do not invent details, names or places. No diagnoses or clinical labels, no advice to the reader, no lists, no headings.',
+		`Notes from the rules engine (true, may help): subjects ${f.themes.join(", ") || "general"}; feelings ${f.emotions.join(", ") || "not clear"}; ${f.person ? `mostly about their ${f.person}; ` : ""}${f.ownedPart ? "the client acknowledged their own part. " : ""}${f.quote ? `their most loaded sentence: "${f.quote}". ` : ""}${f.openQuestion ? `last open question from Ted: "${f.openQuestion}"` : ""}`,
 		"Reply with the note only.",
 	].join("\n");
 };
@@ -75,8 +88,8 @@ export function fallbackNote(turns: Line[], f: Facts): string {
 	const feel = f.emotions.length ? f.emotions.slice(0, 3).join(" and ") : "";
 	const parts = [
 		`The client spent this conversation on ${subject}${f.person ? `, mostly about their ${f.person}` : ""}.${feel ? ` The feelings that came up were ${feel}.` : ""}`,
-		f.ownedPart ? "They acknowledged their own part in it, which takes some honesty." : "",
-		"Ted listened, offered another way to look at it, and tried not to pile on questions.",
+		f.quote ? `In their own words: "${f.quote}".` : "",
+		f.ownedPart ? "They named their own part in it." : "",
 		f.openQuestion ? `One question was left open for next time: "${f.openQuestion}"` : "",
 	];
 	return parts.filter(Boolean).join(" ");

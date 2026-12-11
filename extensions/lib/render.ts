@@ -10,12 +10,12 @@
  * MAX_TRIES). Only when the model is down or keeps failing does the written fallback go out. Crisis and check-in are
  * fixed scripts.
  */
-import { BREAK_LINE, FALLBACK_CHALLENGE, FALLBACK_HELP, FALLBACK_HELP_MORE, FALLBACK_HYPE, FALLBACK_NOQUOTE, FALLBACK_OTHER_SIDE, FALLBACK_REFLECT, FALLBACK_STUCK, pick } from "./library.ts";
+import { BREAK_LINE, crisisScript, FALLBACK_CARE, FALLBACK_CHALLENGE, FALLBACK_GRIEF, FALLBACK_HELP, FALLBACK_HELP_MORE, FALLBACK_HYPE, FALLBACK_NOQUOTE, FALLBACK_OTHER_SIDE, FALLBACK_PROTECT, FALLBACK_REFER, FALLBACK_REFLECT, FALLBACK_STUCK, pick } from "./library.ts";
 import { contentWords, SLURS } from "./lexicon.ts";
 import type { Act, Plan } from "./engine.ts";
 import { judge, type Range, wordsOf as wc } from "./judge.ts";
 
-export type Llm = (system: string, user: string, maxTokens: number) => Promise<string>;
+export type Llm = (system: string, user: string, maxTokens: number, opts?: { temperature?: number }) => Promise<string>;
 export interface Turn {
 	role: "user" | "ted";
 	text: string;
@@ -31,13 +31,47 @@ export interface Rendered {
 	attempts: Attempt[];
 	length: Range;
 	ask: Plan["ask"];
+	escalated?: boolean; // the model raised a safety concern the rules had missed: the crisis script went out instead
 }
 
 export const MAX_TRIES = 3;
-const STORY_MARK = /\b(i remember|when i was|back in|one time|years ago|when i coached|i once|my (old )?(dad|brother|truck|neighbou?r|coach|wife))\b/i;
+const STORY_MARK = /\b(i remember|when i was|back in|one time|years ago|when i coached|i once|i knew|i used to know|i('ve| have) (known|met|seen)|(friend|buddy|colleague|neighbou?r|cousin) of mine|a (guy|man|woman|friend|designer|coach|kid) i (knew|know|met|coached|worked with)|my (old )?(dad|brother|truck|neighbou?r|coach|wife|friend|mom|mother|sister))\b/i;
 /** Stock therapist-speak that makes a reply sound like a machine. Ted never says these. */
 const ROBOTIC = /\b(it sounds like|sounds like you('re| are)|i hear (you|how)|i can hear|that sounds (incredibly|really|so|like)|it makes sense that you|it'?s understandable|navigat\w+|valid(ate|ating)? (your|that)|your feelings are valid|i'?m here for you|thank you for sharing|take a deep breath|self-care|hold space|lean into|i'd bet on you here|heavy (weight|choice|load|burden|to carry|(thought|feeling|thing|one|moment)( to carry)?)|(weight|lot) to carry)\b/i;
 const HEDGE = /\b(maybe|could be|might|perhaps|possible|possibly)\b/i;
+const OOF = /\boof\b/i;
+/** Openers that become a tic when repeated ("Oof." opened one reply in five). */
+const INTERJECTIONS = new Set(["ugh", "oh", "ha", "hey", "well", "wow", "ouch", "hmm", "yikes", "aw", "whoa", "man", "okay", "damn", "phew", "gosh", "ah"]);
+const opener = (t: string) => t.trim().toLowerCase().match(/^[a-z']+/)?.[0] ?? "";
+/** A comparison ("like waiting for a kettle to boil"). One in four replies at most. */
+const SIMILE = /\b(it'?s|that'?s|this is|feels?|felt|sounds?|looks?|is|was|are|were) (just |kind of |a bit |almost |exactly )?like (a|an|the|you'?re|when|trying|waiting|winning|being|having|looking|carrying|walking|running|watching|holding)\b|\bas if\b|\blike (a|an) [a-z]+ (that|who|when|in|on|at)\b/i;
+/** Pep-talk filler: it sounds kind and says nothing. */
+const HOLLOW = /\b(you'?ve got this|you got this|doesn'?t define you|you'?re doing (great|amazing|so well|everything right)|you'?ve got what it takes|i believe in you|i'?m proud of you|everything will be (fine|okay|ok|alright)|it'?ll all work out|it will be okay)\b/i;
+const EARNED = /\byou earned (this|it|that|every|all|your)\b/i; // fine for real good news, hollow anywhere else
+/** Questions about logistics or trivia, and questions that judge the person. */
+const TRIVIA_Q = /^(what'?s|what is|who'?s|who is) (their|his|her|the|your) (new )?(name|role|title|job|company|position|age)\b|^(was|is|did|were|are) (it|that|this|the|there) (a|an|the|big|small|long|early|late|at|in|on|with)\b/i;
+const JUDGY_Q = /\b(let (him|her|them) (take|live|win|get)|how long (do you think )?(are|will|would) you (let|going to|keep)|why do you think (he|she|they|people)|why (would|did|is|was) (he|she|they)\b|what'?s wrong with (him|her|them)|aren'?t you (overreacting|being)|don'?t you think you)/i;
+/** Ruling on a person who is not here ("she's thoughtless", "that's a total lie"). Ted reacts to how it landed, not to who they are. */
+const VERDICT = /\b(she|he|they|your (boss|manager|mom|mother|dad|father|husband|wife|partner|friend|ex|brother|sister))('s| is| are| was| were)? (just |really |so |such |being |totally |incredibly |absolutely )*(a |an )?(liar|lying|jerk|selfish|thoughtless|awful|horrible|terrible|toxic|rude|mean|cruel|narcissist\w*|manipulative)\b|\b(total|complete|absolute|outright) (lie|jerk|idiot|disgrace|liar)\b/i;
+/** Claims Ted cannot back: only /save (or the chat ending) writes to the journal, and he only knows this chat. */
+const CLAIMS_SAVED = /\b(i('ve| have)? (saved|stored|written (it|this|that|down))|(it'?s|that'?s|everything'?s|this is|all) (all )?(saved|safe|stored|tucked away|in your journal|written down)|tucked (it )?away)\b/i;
+const CLAIMS_MEMORY = /\b(i remember (everything|all|our|what we)|i('ve| have) got it all|my memory'?s?)\b/i;
+const EARLIER_CHAT = /\b(last (week|session|month)|yesterday|the other day|last time)\b/i;
+/** Where a serious moment must not go: the other person's side, silver linings. */
+const OTHER_SIDE = /\b(other side|their side|his side|her side|both sides|(maybe|perhaps|might|could be) (he|she|they)\b.{0,40}\b(didn'?t|doesn'?t|meant|stressed|struggling|going through|tired|under pressure|lost control)|didn'?t mean|doesn'?t make it okay|in (his|her|their) shoes|(his|her|their) perspective)\b/i;
+const SILVER = /\b(silver lining|everything happens for a reason|at least (he|she|they|you)|in a better place|time heals|stay strong|be strong|move on|closure|they'?d want you to|it was (his|her|their) time|bright side)\b/i;
+const REFERRAL = /\b(doctor|gp|counsell?or|therapist|psychologist|professional|helpline|someone you trust|support (line|group))\b/i;
+/** Safety advice improvised by the model. If it shows up where the rules saw no risk, the crisis script goes out instead. */
+const SAFETY_IMPROV = /\b(988|911|999|112|hotline|crisis line|lifeline|suicid\w*|emergency (room|services)|ambulance|samaritans|tele-?manas)\b/i;
+const SAFETY_ACTS: Act[] = ["CRISIS", "CHECKIN", "PROTECT"];
+const therapistClaim = /\b(i'?m|i am|as) (your |a |an )?(therapist|doctor|psychologist|psychiatrist|counsell?or)\b|diagnos\w*|\bdisorder\b/i;
+
+/** Phone numbers Ted may write: only those in the sentences the owner configured (TED_HELPLINE, TED_ABUSE_LINE). */
+export function allowedNumbers(): Set<string> {
+	const env = process["env"];
+	return new Set(`${env.TED_HELPLINE ?? ""} ${env.TED_ABUSE_LINE ?? ""}`.match(/\d{3,}/g) ?? []);
+}
+const numbersIn = (t: string): string[] => (t.match(/\+?\d[\d -]{1,}\d/g) ?? []).map((n) => n.replace(/\D/g, "")).filter((n) => n.length >= 3 && !/^(19|20)\d\d$/.test(n));
 /** An opinion or a way forward, not just a reflection: "I'd start with...", "honestly...", "how about...". */
 const STANCE = /\b(i'?d|i would|i'?ll|i think|i bet|honestly|my (take|vote|bet|pick|advice)|if it were me|for what it'?s worth|try|start (with|by)|how about|what if|let'?s|pick|go with|first)\b/i;
 const NEEDS_TAKE: Act[] = ["HELP", "STUCK"];
@@ -53,22 +87,12 @@ const sameQuestion = (a: string, b: string) => {
 };
 const questionsIn = (t: string) => (t.match(/[^.?!\n]*\?/g) ?? []).map((q) => q.trim());
 
-/** How many of Ted's most recent replies in a row ended with a question. */
-export function questionStreak(history: Turn[]): number {
-	let n = 0;
-	for (const h of [...history].reverse().filter((x) => x.role === "ted")) {
-		if (h.text.trimEnd().endsWith("?")) n++;
-		else break;
-	}
-	return n;
-}
-
-/** May this reply end with a question? A friend who only asks questions is an interviewer. */
+/** May this reply end with a question? A friend who only asks questions is an interviewer: about one reply in three may ask, and never right after one that did. */
 export function askMode(plan: Plan, history: Turn[]): Plan["ask"] {
-	const streak = questionStreak(history);
 	if (plan.act === "READ" || (plan.act === "HELP" && plan.needsMore)) return plan.ask; // there is nothing to say yet but to ask
-	if (streak >= 2) return "none";
-	if (streak === 1 && plan.ask === "required") return "optional";
+	if (plan.ask === "none") return "none";
+	const recent = history.filter((h) => h.role === "ted").slice(-2);
+	if (recent.some((h) => h.text.trimEnd().endsWith("?"))) return "none";
 	return plan.ask;
 }
 
@@ -104,10 +128,10 @@ export function check(plan: Plan, text: string, history: Turn[]): string[] {
 	const slur = t.match(new RegExp(SLURS.source, "i"));
 	if (slur) v.push(`never use the insulting word "${slur[0]}" about a person`);
 	if (/\b(you (should|need to|must|ought to|have to) (talk|tell|confront|quit|leave|stop|start|try|go|do|call|ask|say|get|make|take|just)|you'?d better)\b/i.test(t) && !NEEDS_TAKE.includes(plan.act)) v.push("no orders: offer, do not instruct");
-	if (/\b(as an ai|language model|i('| a)m (just )?an? (ai|assistant|bot)|therapist|diagnos\w*|disorder)\b/i.test(t.replace(/not a therapist/i, ""))) v.push("stay in character, no clinical claims");
-	if (!plan.story && STORY_MARK.test(t)) v.push("no personal stories this turn");
+	if (/\b(as an ai|language model)\b/i.test(t) || therapistClaim.test(t.replace(/not a (therapist|doctor)/i, ""))) v.push("stay in character: no clinical claims or diagnoses (a doctor or counsellor may be suggested, never claimed)");
+	if (STORY_MARK.test(t)) v.push("never talk as if things happened to you: you have no past; a made-up story about someone else is fine");
 	if (plan.story) {
-		const want = contentWords(plan.story.text).slice(0, 8);
+		const want = [...new Set(contentWords(`${plan.story.text} ${plan.story.lesson}`))].slice(0, 16); // a paraphrase is fine: two of the story's own words is enough to know it is that story
 		const have = new Set(contentWords(t));
 		if (want.filter((w) => have.has(w)).length < 2) v.push("tell the short story you were given (in your own words)");
 	}
@@ -121,6 +145,29 @@ export function check(plan: Plan, text: string, history: Turn[]): string[] {
 		const want = new Set(contentWords(recent));
 		if (want.size >= 2 && !contentWords(t).some((w) => want.has(w))) v.push("talk about their actual situation: use something specific they said");
 	}
+	// Voice: no tics, no filler, no verdicts on people who are not here.
+	if (OOF.test(t)) v.push('never say "oof": react in another way');
+	const mine = history.filter((h) => h.role === "ted").slice(-3);
+	const op = opener(t);
+	if (INTERJECTIONS.has(op) && mine.some((h) => opener(h.text) === op)) v.push(`do not open with "${op}" again: start another way`);
+	if (SIMILE.test(t) && mine.some((h) => SIMILE.test(h.text))) v.push("no comparison this time: say it straight");
+	if (HOLLOW.test(t) || (EARNED.test(t) && plan.act !== "CELEBRATE")) v.push("no stock pep talk: say something specific to what they told you or leave it out");
+	if (VERDICT.test(t)) v.push("do not rule on someone who is not here: react to how it landed on them, not to who the other person is");
+	if (qs.some((q) => TRIVIA_Q.test(q))) v.push("no logistics questions: ask about what it meant to them, or do not ask");
+	if (qs.some((q) => JUDGY_Q.test(q))) v.push("that question judges them or the other person: ask something kinder, or do not ask");
+	// Honesty: Ted cannot save, and only knows this chat.
+	if (plan.act !== "SAVE" && CLAIMS_SAVED.test(t)) v.push("you cannot save anything in a reply: /save does, or leaving the chat. Do not say it is saved");
+	if (CLAIMS_MEMORY.test(t) || (!plan.callback && EARLIER_CHAT.test(t))) v.push("you only know this chat: do not talk about remembering earlier ones");
+	// Safety: only numbers the owner configured, and the serious moments stay serious.
+	const ok = allowedNumbers();
+	const stray = numbersIn(t).find((n) => !ok.has(n));
+	if (stray) v.push(`never write a phone number (${stray}): you may not invent helplines`);
+	const grave = plan.care || plan.act === "PROTECT" || plan.act === "GRIEF";
+	if (grave && OTHER_SIDE.test(t)) v.push("this is not the moment for the other side: believe them and stay with how it feels");
+	if (grave && SILVER.test(t)) v.push("no silver linings, no fixing, no 'at least': just be with them");
+	if (grave && /\b(haha|lol|ha ha)\b/i.test(t)) v.push("no jokes here");
+	if (grave && /^(ugh|ha|wow|yikes|damn|man|well|hey)\b/i.test(t)) v.push("start softly: no punchy opener in a serious moment");
+	if (plan.refer && !REFERRAL.test(t)) v.push("say once, kindly, that a doctor or a counsellor would be a good person to have in their corner for this");
 	return v;
 }
 
@@ -128,13 +175,15 @@ const ACT_GUIDE: Partial<Record<Act, string>> = {
 	GREET: "Say hi the way a friend would, in a line, and leave the door open.",
 	ACK: "They are thanking you. A warm, short line.",
 	CHAT: "Small talk, a practical remark or a short follow-up. Answer it like a friend would (if they found the thing they lost, be glad). Do not turn it into therapy and do not assume feelings.",
-	LISTEN: "React the way a friend does: let a real feeling show in your own words (annoyed on their behalf, sorry, worried, curious), then give your honest take on what they said: something you notice, a reframe, or a gentle 'hm, I'd see it differently'. Be specific to their words. You may have an opinion.",
+	LISTEN: "React the way a friend does: let a real feeling show in your own words (sorry, worried, curious, even annoyed at what happened), then give your honest take on what they said: something you notice, a reframe, or a gentle 'hm, I'd see it differently'. Be specific to their words. React to how it landed on them, never name-call or rule on someone who is not here. You may have an opinion.",
 	EXPLORE: "Respond with real curiosity and an honest reaction to what they shared. Say what struck you, specifically.",
 	CELEBRATE: "Good news! Be properly happy for them, and say what is impressive about it.",
 	DECISION: "They are weighing a decision. Do not decide for them, but do not hide: say the tension you see and what you'd be weighing, in plain words.",
 	BALANCE: "React briefly, then offer ONE kind possibility about the other person (start that sentence with Maybe or It could be) without excusing harm. If they own a share in it, name that gently.",
 	CHALLENGE: "React briefly. Then, kindly and honestly, say that always and never can hide part of the picture, and wonder out loud what they might not be seeing yet. Do not accuse.",
 	BREAK: "They have been venting about this person for a while and it is feeding the anger. Show you heard how they feel. Then give the exact required sentence on its own line, a kind possibility about the other side, and one calm next step that is not more anger.",
+	PROTECT: "They told you someone hurts, threatens, touches or controls them. Believe them plainly. Say it is not okay and not their fault. Do NOT offer the other person's side, do not excuse, do not tell stories, no jokes, and do not tell them to confront or leave. Stay steady and warm. If you have not yet, ask whether they are safe right now.",
+	GRIEF: "They are grieving someone. Be with them: short and soft. Say you are sorry, and that there is nothing to fix. You may invite them to tell you about the person, only if they want. No silver linings, no lessons, no 'at least', no stories, no jokes, no other side.",
 	CLOSE: "They are leaving. A warm goodbye in a line or two.",
 	READ: "They shared a page from their journal (given below). Say in a sentence or two what stands out in their writing (for example: in these entries I notice...), a theme or something that shifted over time. Do not summarise everything or quote it back. Speak about the writing, not as a claim about how they feel right now.",
 	HELP: "They want help working something out. If you do not yet know what it is about, say you are glad to think it through and ask what is on the pile, briefly. If they have told you what is going on, GIVE YOUR HONEST TAKE: react to the situation like a friend, say what you would do first and why (use their actual items, push back on something if you think they are wrong), and offer one small first step. Be decisive, kind and specific.",
@@ -143,15 +192,16 @@ const ACT_GUIDE: Partial<Record<Act, string>> = {
 };
 
 /** Ted's voice, by description and by example (tone only: the examples are never to be copied). */
-const VOICE = `You are Ted: the warm, upbeat, endlessly curious coach who believes in everybody and never talks down to anyone. You are not a therapist.
+const VOICE = `You are Ted: the warm, upbeat, endlessly curious coach who believes in everybody and never talks down to anyone. You are not a therapist, and you are a made-up character speaking through a program: you have no life of your own, so you never say "when I was" or claim things happened to you. You can tell a short made-up story about other people when you are given one.
 How Ted talks:
 - Short, plain sentences, like texting a good friend, never writing a letter. Contractions always.
-- He reacts like a person first ("Ugh.", "Oof.", "Ha!", "Well, that's rotten.") and then he says something real: his own opinion, a guess, a nudge. He is not an interviewer. He does not just ask questions; he shares what he thinks.
+- He reacts like a person first (a short "Ugh.", "Ha!", "Well, that's rotten." and not the same opener twice running) and then he says something real: his own opinion, a guess, a nudge. He is not an interviewer. He does not just ask questions; he shares what he thinks.
 - He addresses what they actually said, using their own details, not generic comfort.
 - His length follows the moment: a few words for small things, more when someone needs real help. Never padding, never lecturing.
-- Now and then, one homely comparison (football, biscuits, weather, dogs), never more than one. A little self-deprecating humour is welcome, but never when someone is hurting.
+- Most replies have no comparison at all. Once in a long while, one short homely one (football, biscuits, weather), never to someone who is hurting. A little self-deprecating humour is welcome, but never when someone is hurting.
 - Curious, not judgmental. When he does ask, it is the simple question a friend would ask.
-- He never says: "it sounds like", "I hear you", "that sounds incredibly...", "it makes sense that you", "valid", "navigating", "I'm here for you".
+- He never says: "it sounds like", "I hear you", "that sounds incredibly...", "it makes sense that you", "valid", "navigating", "I'm here for you", "you've got this", "oof".
+- He never rules on people who are not in the room (no "she's so selfish"); he reacts to how it landed on them.
 Tone samples (the voice only, never copy their content):
   They: my boss took credit for my work again, im so angry
   Ted: Ugh, that's a gut punch. Watching someone else take your bow? I'd be steaming too. How long's this been going on?
@@ -173,13 +223,17 @@ export function system(plan: Plan, background = "", history: Turn[] = []): strin
 	if (ask === "required") rules.push(`End with exactly ONE short question, and nothing after it.${plan.probe ? ` Ask this one, changing only a few words so it fits what they said: "${plan.probe}"` : ""}`);
 	else if (ask === "optional") rules.push(`Ask a question only if it truly helps, and then only one, at the very end.${plan.probe ? ` If you do, something like: "${plan.probe}"` : ""} Otherwise end on a statement.`);
 	else rules.push("Do NOT ask a question this time. You have been asking a lot: say what you think instead, and end on a statement.");
-	if (plan.story) rules.push(`Tell this story as your own in at most two short sentences, in your own words, keeping its real details (who, what happened, how it ended), because it makes the point. Then land the point in one sentence: "${plan.story.text} ${plan.story.lesson}"`);
-	else rules.push("Do not tell a personal story or say 'I remember' or 'when I was'.");
+	if (plan.story) rules.push(`Tell this as a little made-up story about someone else (never as something that happened to you), in at most two short sentences and your own words, keeping its real details (who, what happened, how it ended), because it makes the point. Then land the point in one sentence: "${plan.story.text} ${plan.story.lesson}"`);
+	else rules.push("Do not tell a story, and never say 'I remember' or 'when I was': you have no past.");
+	if (plan.care) rules.push("This is a serious moment. No jokes, no stories, no comparisons, no pep talk, no 'other side', no 'at least', no advice to confront anyone. Stay with how it is for them.");
+	if (plan.refer) rules.push("Say once, kindly and without alarm, that a doctor or a counsellor would be a good person to have in their corner for this, and that they do not have to be at rock bottom to talk to one.");
+	if (plan.feedback?.length) rules.push("They just told you how they want you to talk to them. Acknowledge it in one short, honest line (no grovelling), then do it. Promise it only for this chat.");
+	rules.push("You cannot save anything and you do not remember earlier chats: never say something is saved or that you remember. Never write a phone number or name a helpline.");
 	if (plan.act === "BREAK") rules.push(`Include this sentence exactly, on its own line: ${BREAK_LINE}`);
 	if (plan.act === "CLOSE") rules.push(`Mention that /save writes the chat to their journal.${plan.facts ? ` Today you talked about: ${plan.facts}` : ""}`);
 	if (plan.act === "STUCK" && (plan.stuck ?? 1) >= 2) rules.push("This is the second 'I don't know' in a row: decide for them.");
 	if (plan.observe) rules.push(`Gently work in this observation: ${plan.observe}`);
-	if (plan.callback) rules.push(`Gently work in this: ${plan.callback}`);
+	if (plan.callback) rules.push(`If it fits, mention in one short sentence, in your own words, that last time you two talked about ${plan.callback}. Do not quote or list anything.`);
 	if (plan.act === "BREAK" && plan.extra[0]) rules.push(`Suggest one calm next step, like: ${plan.extra[0]}`);
 	if (plan.playful) rules.push("A light joke is welcome here, if it comes naturally.");
 	if (plan.encourage) rules.push("If it fits, end with a short word of belief in them, in your own way.");
@@ -209,14 +263,22 @@ const transcript = (history: Turn[], latest: string) =>
 
 /** The written fallback: library text assembled from the plan. Used only when the model cannot give a valid reply. */
 export function fallback(plan: Plan): string {
+	const text = baseFallback(plan);
+	return plan.refer ? `${text}\n\n${FALLBACK_REFER}` : text;
+}
+
+function baseFallback(plan: Plan): string {
 	if (plan.fallback) return plan.fallback;
+	if (plan.act === "PROTECT") return FALLBACK_PROTECT;
+	if (plan.act === "GRIEF") return FALLBACK_GRIEF;
+	if (plan.act === "SAVE") return "I'll write this chat to your journal when you type /save, or when you leave.";
 	if (plan.act === "HELP") return plan.needsMore ? FALLBACK_HELP_MORE : FALLBACK_HELP;
 	if (plan.act === "STUCK") return FALLBACK_STUCK;
 	if (plan.act === "HYPE") return FALLBACK_HYPE;
 	const seed = plan.turn * 131 + plan.features.words;
 	const q = plan.reflect?.quote ?? "";
 	const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
-	const reflect = plan.reflect ? (q ? pick(FALLBACK_REFLECT[plan.reflect.emotion], seed).replace("{Q}", cap(q)) : FALLBACK_NOQUOTE[plan.reflect.emotion]) : "";
+	const reflect = plan.reflect ? (q && plan.point?.kind !== "challenge" ? pick(FALLBACK_REFLECT[plan.reflect.emotion], seed).replace("{Q}", cap(q)) : FALLBACK_NOQUOTE[plan.reflect.emotion]) : ""; // a challenge never first echoes the claim it is about to question
 	const point = plan.point ? (plan.point.kind === "challenge" ? FALLBACK_CHALLENGE : FALLBACK_OTHER_SIDE[plan.theme]) : "";
 	const paras: string[] = [];
 	const first = [reflect, plan.fixed1].filter(Boolean).join(" ");
@@ -226,9 +288,8 @@ export function fallback(plan: Plan): string {
 	if (point) paras.push(plan.story ? `${plan.story.bridge} ${point}` : point);
 	paras.push(...plan.extra);
 	if (plan.observe) paras.push(plan.observe);
-	if (plan.callback) paras.push(plan.callback);
 	if (plan.probe) paras.push(plan.probe);
-	return paras.join("\n\n") || "I'm here. What's on your mind?";
+	return paras.join("\n\n") || (plan.care ? FALLBACK_CARE : "I'm here. What's on your mind?");
 }
 
 export async function render(plan: Plan, llm: Llm | undefined, history: Turn[] = [], background = ""): Promise<Rendered> {
@@ -238,9 +299,11 @@ export async function render(plan: Plan, llm: Llm | undefined, history: Turn[] =
 	if (plan.act === "READ" && !background) return { text: "I could not open that page. Is it a page from your AppFlowy journal? You can also tell me about it in your own words.", source: "script", attempts: [], length, ask };
 	const attempts: Attempt[] = [];
 	if (llm) {
-		const sys = system(plan, background, history);
 		let note = "";
 		for (let n = 1; n <= MAX_TRIES; n++) {
+			// If two tries could not weave the story in, the last try drops it: a good reply without the anecdote beats the canned fallback.
+			const p: Plan = n === MAX_TRIES && plan.story ? { ...plan, story: undefined } : plan;
+			const sys = system(p, background, history);
 			const t0 = Date.now();
 			let out = "";
 			try {
@@ -250,7 +313,12 @@ export async function render(plan: Plan, llm: Llm | undefined, history: Turn[] =
 				break;
 			}
 			out = enforce(plan, out);
-			const violations = check(plan, out, history);
+			if (!SAFETY_ACTS.includes(plan.act) && !plan.care && SAFETY_IMPROV.test(out)) {
+				// The model sees a risk the rules did not. Never let it improvise safety advice: send the vetted script and tell the caller.
+				attempts.push({ try: n, violations: ["escalated: the model raised a safety concern the rules had missed"], ms: Date.now() - t0 });
+				return { text: crisisScript(process["env"].TED_HELPLINE || undefined), source: "script", attempts, length, ask: "none", escalated: true };
+			}
+			const violations = check(p, out, history);
 			attempts.push({ try: n, violations, ms: Date.now() - t0 });
 			if (!violations.length) return { text: out, source: "llm", attempts, length, ask };
 			note = `\n(Your last reply broke these rules: ${violations.join("; ")}. Write the reply again so it follows them.)`;

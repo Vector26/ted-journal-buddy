@@ -18,7 +18,7 @@ export interface Range {
 
 // [min, target, max] words for a plain case of each kind of turn.
 const BASE: Record<Act, [number, number, number]> = {
-	CRISIS: [0, 90, 220], CHECKIN: [0, 70, 160],
+	CRISIS: [0, 90, 220], CHECKIN: [0, 70, 160], PROTECT: [24, 52, 110], GRIEF: [16, 40, 90], SAVE: [4, 14, 40], META: [10, 28, 70],
 	GREET: [4, 10, 28], ACK: [3, 8, 24], CHAT: [5, 16, 45], CLOSE: [8, 20, 50], CELEBRATE: [10, 26, 60],
 	LISTEN: [18, 36, 80], EXPLORE: [14, 30, 70], READ: [28, 55, 110],
 	HELP: [35, 70, 150], STUCK: [25, 48, 100], HYPE: [24, 48, 100],
@@ -48,7 +48,8 @@ export function judge(plan: Plan, ctx: Context): Range {
 	if (wrote <= 5) scale(0.6, `they wrote only ${wrote} words`);
 	else if (wrote >= 60) scale(1.35, `they wrote a lot (${wrote} words)`);
 	else if (wrote >= 30) scale(1.15, `they wrote a fair bit (${wrote} words)`);
-	if (f.asksHelp && !["CRISIS", "CHECKIN"].includes(plan.act)) scale(1.3, "they asked for help");
+	if (f.asksHelp && !["CRISIS", "CHECKIN", "PROTECT", "GRIEF"].includes(plan.act)) scale(1.3, "they asked for help");
+	if (plan.shorter) scale(0.6, "they asked for shorter replies");
 	if (f.items >= 3) scale(1.25, `they listed ${f.items} things`);
 	if (f.hate >= 2 || f.emotions.filter((e) => e !== "joy").length >= 2) scale(1.1, "strong feelings");
 	const recent = ctx.userWords.slice(-2);

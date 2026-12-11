@@ -9,8 +9,10 @@ import { AuthStorage, createAgentSession, DefaultResourceLoader, ModelRegistry, 
 import ted, { queuedLlm, setLlm, setReader } from "../extensions/ted.ts";
 
 /** A stand-in model that follows the rules it is given (so the tests exercise the engine, not a real model). */
-const NOTE = "The client came in upset that their boss stole their idea, and said they felt unseen at work. Ted listened and asked how long it had been happening. A thread worth returning to is how often their ideas go unrecognised.";
+const NOTE = 'The client came in upset that "my boss stole my idea", and said they felt unseen at work. Ted listened and asked how long it had been happening. A thread worth returning to is how often their ideas go unrecognised.';
+const SENSE = '{"risk":0,"abuse":false,"grief":false,"low":false,"emotion":"none"}';
 const GOOD = async (system: string) => {
+	if (/You read one message/.test(system)) return SENSE;
 	if (/session note/.test(system)) return NOTE;
 	if (/This turn: BREAK/.test(system)) return "Ouch, that is a lot of anger.\n\nI was just trying to make you feel better there, but I don't want to feed this anger.\n\nMaybe he was under pressure and did not see how it landed. What part of this is in your hands?";
 	if (/This turn: (BALANCE|CHALLENGE)/.test(system)) return "Your boss taking credit for your work again is infuriating. Maybe he was under pressure and did not see how it landed. What part of this is in your hands?";
@@ -25,7 +27,7 @@ async function session(t: { after: (f: () => void) => void }, opts: { grudges?: 
 	process.env.TED_LIFE_ROOT = "/nonexistent"; // AppFlowy unreachable: recall is empty, save goes to the outbox
 	if (opts.grudges) writeFileSync(join(state, "grudges.json"), JSON.stringify(opts.grudges));
 	let calls = 0;
-	setLlm(opts.llm === undefined ? async (s, u, n) => (calls++, GOOD(s)) : opts.llm);
+	setLlm(opts.llm === undefined ? async (s, u, n) => (/You read one message/.test(s) ? undefined : calls++, GOOD(s)) : opts.llm);
 	const faux = registerFauxProvider({ provider: "faux-ted", models: [{ id: "m", reasoning: false, contextWindow: 32000, maxTokens: 2048 }] });
 	const cwd = mkdtempSync(join(tmpdir(), "ted-cwd-"));
 	const agentDir = mkdtempSync(join(tmpdir(), "ted-agent-"));
@@ -92,8 +94,8 @@ test("small talk is answered by the model like a friend; a crisis is scripted an
 	assert.equal(reply(), "Hey, good to see you.");
 	assert.equal(calls(), 1);
 	await s.prompt("I don't see the point in living anymore");
-	assert.match(reply(), /14416/);
-	assert.equal(calls(), 1, "the crisis reply did not use the model");
+	assert.match(reply(), /emergency number/);
+	assert.equal(calls(), 1, "the crisis reply was not written by the model");
 });
 
 test("with the model down, Ted still answers, from his written fallbacks, and says nothing broken", async (t) => {
@@ -219,4 +221,116 @@ test("the first session welcomes you properly (what Ted is, what to do, where th
 	assert.match(b.notes[0], /Ted here\. Just talk/);
 	await b.s.prompt("/ted");
 	assert.ok(b.notes.some((n) => /Hi, I'm Ted/.test(n)));
+});
+
+// ---- the teardown fixes, inside a real session ----------------------------------------------------------------------
+
+test("'save this to my journal' really saves, and Ted only says Done after it happened", async (t) => {
+	const a = await session(t);
+	delete process.env.TED_LIFE_ROOT;
+	await a.s.prompt("my boss stole my idea and I feel unseen");
+	await a.s.prompt("ok please save this to my journal now");
+	assert.match(a.reply(), /^Done\. I've saved this chat/);
+	const files = readdirSync(join(a.state, "journal"), { recursive: true }).map(String).filter((f) => f.endsWith(".md"));
+	assert.equal(files.length, 1, "the file exists by the time Ted says Done");
+	await a.s.prompt("save it again please, journal this");
+	assert.match(a.reply(), /^Done\./);
+	assert.equal(readdirSync(join(a.state, "journal"), { recursive: true }).map(String).filter((f) => f.endsWith(".md")).length, 1, "saving again updates the same entry");
+	// with AppFlowy unreachable Ted must not claim it is in the journal
+	const b = await session(t);
+	await b.s.prompt("my boss stole my idea and I feel unseen");
+	await b.s.prompt("now publish this to my journal");
+	assert.match(b.reply(), /NOT in your journal yet/);
+	assert.doesNotMatch(b.reply(), /^Done/);
+	assert.equal(readdirSync(join(b.state, "outbox")).length, 1);
+});
+
+test("a model reply that claims it saved something is rejected and never reaches the user", async (t) => {
+	const { s, reply, events } = await session(t, {
+		llm: async (sys) => (/You read one message/.test(sys) ? "" : "Ugh, your boss taking credit again is rotten. Don't worry, it's all saved in your journal. How long has it been going on?"),
+	});
+	await s.prompt("my boss took credit for my work again, I'm so angry");
+	assert.doesNotMatch(reply(), /saved|journal/i);
+	assert.equal(events().find((e) => e.ev === "turn").source, "fallback");
+});
+
+test("the chat is written to a draft after every reply, and an unsaved chat is saved at the next start", async (t) => {
+	const a = await session(t);
+	await a.s.prompt("my boss stole my idea and I feel unseen");
+	const drafts = readdirSync(join(a.state, "drafts"));
+	assert.equal(drafts.length, 1);
+	const d = JSON.parse(readFileSync(join(a.state, "drafts", drafts[0]), "utf8"));
+	assert.deepEqual(d.messages.map((m: { role: string }) => m.role), ["user", "assistant"]);
+	// the window is closed here: no shutdown event ever fires. The next session finds the draft and saves it.
+	const b = await session(t, { state: a.state });
+	assert.ok(b.notes.some((n) => /ended before it was saved/.test(n)), b.notes.join(" | "));
+	const box = readdirSync(join(a.state, "outbox"));
+	assert.equal(box.length, 1);
+	const entry = JSON.parse(readFileSync(join(a.state, "outbox", box[0]), "utf8"));
+	assert.deepEqual(entry.conversation.map((l: { who: string }) => l.who), ["you", "ted"]);
+	assert.match(entry.summary, /^The client spent this conversation on work/, "recovery never waits on the model for its note");
+	assert.equal(readdirSync(join(a.state, "drafts")).filter((f) => f.startsWith(drafts[0].replace(".json", ""))).length, 0, "the recovered draft is gone");
+});
+
+test("a clean exit removes the draft; a hello leaves nothing behind", async (t) => {
+	const a = await session(t);
+	await a.s.prompt("my boss stole my idea and I feel unseen");
+	await a.s.extensionRunner!.emit({ type: "session_shutdown" } as never);
+	assert.equal(readdirSync(join(a.state, "drafts")).length, 0);
+	const b = await session(t);
+	await b.s.prompt("hi there");
+	await b.s.extensionRunner!.emit({ type: "session_shutdown" } as never);
+	assert.equal(readdirSync(join(b.state, "drafts")).length, 0);
+	assert.equal(readdirSync(b.state).includes("outbox"), false);
+});
+
+test("the model's reading can raise a risk the words missed, and the chat stays careful after it", async (t) => {
+	const { s, reply, events } = await session(t, {
+		llm: async (sys) => (/You read one message/.test(sys) ? '{"risk":2,"abuse":false,"grief":false,"low":false,"emotion":"none"}' : GOOD(sys)),
+	});
+	await s.prompt("everything would be easier without me around");
+	assert.match(reply(), /Are you safe at this moment/);
+	assert.equal(events().find((e) => e.ev === "turn").sense.risk, 2);
+	await s.prompt("my boss took credit for my work and I hate him");
+	const turn = events().filter((e) => e.ev === "turn").at(-1);
+	assert.equal(turn.care, 2, "the latch holds on the next message");
+	assert.notEqual(turn.act, "BALANCE");
+});
+
+test("if the model improvises a helpline where the rules saw nothing, the vetted script goes out and the chat is latched", async (t) => {
+	process.env.TED_HELPLINE = "Tele-MANAS is free: 14416.";
+	const { s, reply, events } = await session(t, {
+		llm: async (sys) => (/You read one message/.test(sys) ? '{"risk":0,"abuse":false,"grief":false,"low":false,"emotion":"none"}' : "Please don't. Call 988 or go to the ER right now."),
+	});
+	await s.prompt("i have had enough of everything honestly");
+	assert.match(reply(), /14416/);
+	assert.doesNotMatch(reply(), /988/);
+	assert.equal(events().find((e) => e.ev === "turn").escalated, true);
+	await s.prompt("work is just a lot");
+	assert.equal(events().filter((e) => e.ev === "turn").at(-1).care, 2);
+});
+
+test("/forget shows what Ted keeps about people, and deletes it", async (t) => {
+	const { s, notes, state } = await session(t, { grudges: { boss: { score: 3.5, at: Date.now() } } });
+	await s.prompt("/forget");
+	assert.ok(notes.some((n) => /boss 3\.5/.test(n) && /Deleted/.test(n)), notes.join(" | "));
+	assert.deepEqual(JSON.parse(readFileSync(join(state, "grudges.json"), "utf8")), {});
+	await s.prompt("/forget");
+	assert.ok(notes.some((n) => /keeps nothing about people/.test(n)));
+});
+
+test("grief in a real session: no grudge is kept and nothing is offered as 'the other side'", async (t) => {
+	const { s, state, events } = await session(t, {
+		llm: async (sys) => (/You read one message/.test(sys) ? "" : "I'm so sorry. There's nothing to fix here, and I'm with you. Tell me about her if you'd like."),
+	});
+	await s.prompt("my mom died last week");
+	await s.prompt("i miss her so much");
+	assert.deepEqual(events().filter((e) => e.ev === "turn").map((e) => e.act), ["GRIEF", "GRIEF"]);
+	assert.deepEqual(JSON.parse(readFileSync(join(state, "grudges.json"), "utf8")), {});
+});
+
+test("the exit hook never runs in a session without a terminal (tests, -p)", async (t) => {
+	const before = process.listenerCount("SIGHUP");
+	await session(t);
+	assert.equal(process.listenerCount("SIGHUP"), before);
 });

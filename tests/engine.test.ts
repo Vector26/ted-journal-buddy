@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BASELINE, type Ctx, type Dials, emptyMemory, replay, step, summarize } from "../extensions/lib/engine.ts";
 import { perceive, toSecondPerson } from "../extensions/lib/lexicon.ts";
-import { STORIES } from "../extensions/lib/library.ts";
+import { crisisScript, STORIES } from "../extensions/lib/library.ts";
 import { BREAK_LINE } from "../extensions/lib/library.ts";
-import { askMode, check, enforce, fallback, lengthRange, questionStreak, render, system, type Turn } from "../extensions/lib/render.ts";
+import { askMode, check, enforce, fallback, lengthRange, render, system, type Turn } from "../extensions/lib/render.ts";
 
-const ctx = (d: Partial<Dials> = {}, over: Partial<Ctx> = {}): Ctx => ({ dials: { ...BASELINE, ...d }, hour: 10, now: 1_000_000, past: [], ...over });
+const HELPLINE = "In India, Tele-MANAS is free and open all day and night: 14416.";
+const ctx = (d: Partial<Dials> = {}, over: Partial<Ctx> = {}): Ctx => ({ dials: { ...BASELINE, ...d }, hour: 10, now: 1_000_000, past: [], helpline: HELPLINE, ...over });
 /** Run a list of user messages; returns every plan. */
 function run(msgs: string[], d: Partial<Dials> = {}, over: Partial<Ctx> = {}) {
 	let mem = emptyMemory();
@@ -99,10 +100,12 @@ test("perceive: the quote is the loaded clause in the second person", () => {
 
 // ---- rules ------------------------------------------------------------------------------------------------------
 
-test("rules: crisis is scripted, with a real helpline, and beats every other rule", () => {
+test("rules: crisis is scripted, with the configured helpline, and beats every other rule", () => {
 	const [p] = run(["hi, I want to end it all"]);
 	assert.equal(p.rule, "R01-crisis");
 	assert.match(p.script ?? "", /14416/);
+	assert.match(crisisScript(), /findahelpline\.com/, "with nothing configured Ted names no number at all");
+	assert.doesNotMatch(crisisScript(), /\d{3,}/);
 	assert.equal(run(["I feel hopeless"])[0].rule, "R02-checkin");
 });
 
@@ -116,11 +119,11 @@ test("rules: greeting, thanks, nudge and farewell are scripted; hello+content is
 	assert.match(bye[1].fallback ?? "", /\/save/);
 });
 
-test("rules: venting about one person goes listen -> balance, and candor sets how soon", () => {
+test("rules: venting about one person goes listen -> balance, and no mood dial moves that", () => {
 	const msgs = ["my boss took credit for my work again", "he did it again today and I'm so angry", "he is impossible, I'm furious"];
-	assert.deepEqual(run(msgs, { candor: 55 }).map((p) => p.act), ["LISTEN", "BALANCE", "BALANCE"]);
-	assert.deepEqual(run(msgs, { candor: 85 }).map((p) => p.act), ["BALANCE", "BALANCE", "BALANCE"]);
-	assert.deepEqual(run(msgs, { candor: 20, silliness: 0 }).map((p) => p.act), ["LISTEN", "LISTEN", "BALANCE"]);
+	const acts = (d: Partial<Dials>) => run(msgs, d).map((p) => p.act);
+	assert.deepEqual(acts({ candor: 55 }), ["LISTEN", "BALANCE", "BALANCE"]);
+	for (const d of [{ candor: 100, challenge: 100 }, { candor: 0, challenge: 0, silliness: 0 }, { candor: 20, silliness: 100, belief: 100 }]) assert.deepEqual(acts(d), ["LISTEN", "BALANCE", "BALANCE"], `dials ${JSON.stringify(d)} must not change when Ted offers the other side`);
 });
 
 test("rules: 'he' keeps counting toward the same person", () => {
@@ -244,7 +247,7 @@ test("check: the rules every reply must follow", () => {
 	assert.ok(check(listen, ok, [{ role: "ted", text: "How long has it been like this at work?" }]).some((x) => /already asked/.test(x)));
 	assert.ok(check(listen, "He is such an idiot, your boss. What happened?", []).some((x) => /insult/.test(x)));
 	assert.ok(check(listen, "You should talk to your boss. What would you say?", []).some((x) => /orders/.test(x)));
-	assert.ok(check(listen, "I remember when I was young and my boss took credit. What happened?", []).some((x) => /stories/.test(x)));
+	assert.ok(check(listen, "I remember when I was young and my boss took credit. What happened?", []).some((x) => /happened to you/.test(x)));
 	assert.deepEqual(check(plan(["i finally finished my film"]), "You should be so proud. What was the best part?", []), [], "should be proud is not an order");
 	assert.ok(check(listen, `${ok} ${"word ".repeat(120)}`, []).some((x) => /too long/.test(x)));
 	assert.ok(check(plan(["hi there"]), "Hi! How are you? What's up?", []).some((x) => /one question/.test(x)));
@@ -282,19 +285,17 @@ test("voice: stock phrases are rejected", () => {
 	assert.deepEqual(check(l, "Ugh, that's a gut punch. Watching someone else take your bow is the worst, and I'd be steaming too. How long's this been going on?", []), []);
 });
 
-test("questions: Ted is not an interviewer: after two question-ended replies he must say something", () => {
-	const q = (text: string): Turn[] => [{ role: "user", text: "a" }, { role: "ted", text: text }];
-	const asked: Turn[] = [{ role: "user", text: "x" }, { role: "ted", text: "How long has it been?" }, { role: "user", text: "y" }, { role: "ted", text: "What part is hardest?" }];
-	assert.equal(questionStreak(asked), 2);
-	assert.equal(questionStreak([...asked, { role: "user", text: "z" }, { role: "ted", text: "Fair enough." }]), 0);
+test("questions: Ted is not an interviewer: about one reply in three may end in a question", () => {
+	const t = (...rs: string[]): Turn[] => rs.flatMap((r, i) => [{ role: "user" as const, text: `u${i}` }, { role: "ted" as const, text: r }]);
 	const l = plan(["my boss took credit for my work again, I'm angry"]);
-	assert.equal(askMode(l, asked), "none");
-	assert.equal(askMode(l, q("How long?")), "optional");
-	assert.ok(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten. What would you say to him?", asked).some((x) => /no question this time/.test(x)));
-	assert.deepEqual(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten, and honestly I'd be steaming too.", asked), []);
-	assert.match(system(l, "", asked), /Do NOT ask a question this time/);
-	assert.ok(check(l, "Ugh, a gut punch. I'd be steaming too!", []).length === 0 || true);
-	assert.equal(askMode(plan(["what should i do right now? i am lost"]), asked), "required", "help with nothing to work on yet has to ask");
+	assert.equal(askMode(l, []), "required", "the first thing gets a question");
+	assert.equal(askMode(l, t("How long has it been?")), "none", "never right after a question");
+	assert.equal(askMode(l, t("How long has it been?", "Fair enough.")), "none", "and not the reply after that");
+	assert.notEqual(askMode(l, t("How long has it been?", "Fair enough.", "That's rotten.")), "none", "the third reply may ask again");
+	assert.ok(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten. What would you say to him?", t("What part is hardest?")).some((x) => /no question this time/.test(x)));
+	assert.deepEqual(check(l, "Ugh, a gut punch. Having your work stolen in public is rotten, and honestly I'd be steaming too.", t("What part is hardest?")), []);
+	assert.match(system(l, "", t("What part is hardest?")), /Do NOT ask a question this time/);
+	assert.equal(askMode(plan(["what should i do right now? i am lost"]), t("What part is hardest?")), "required", "help with nothing to work on yet has to ask");
 });
 
 test("saying something before asking: a bare question is not a reply to feelings", () => {
@@ -363,7 +364,7 @@ test("render: the model sees the whole conversation, and the rules for this turn
 	await render(plan(["i cant find my notebook", "i found it"]), async (sys, user) => ((seen = { sys, user }), "Glad you found it!"), hist);
 	assert.match(seen.user, /THEM: i cant find my notebook\nTED: Ugh, where did you last have it\?\nTHEM: i found it/);
 	assert.match(seen.sys, /This turn: CHAT/);
-	assert.match(seen.sys, /Do not tell a personal story/);
+	assert.match(seen.sys, /Do not tell a story/);
 });
 
 test("render: a rule-breaking reply is sent back with the violations, then accepted; stubborn or down falls back to written text", async () => {
@@ -394,7 +395,7 @@ test("render: the break sentence is put in by code when the model leaves it out"
 
 test("a teaching reply: the model is handed the story and must tell it", async () => {
 	const p = run(["my boss took credit for my work again, I'm angry", "he did it again, so angry"], { candor: 85, anecdote: 90 }).find((x) => x.story)!;
-	assert.match(system(p), /Tell this story as your own/);
+	assert.match(system(p), /made-up story about someone else/);
 	const bad = await render(p, async () => "Maybe he was stressed and did not notice. What would help you most?");
 	assert.equal(bad.source, "fallback");
 	assert.ok(bad.text.includes(p.story!.text), "the fallback tells the library story verbatim");
@@ -423,7 +424,7 @@ const chat: Line[] = [
 	{ who: "you", text: "months. he always does this and nobody notices my work" },
 	{ who: "ted", text: "Maybe he's not out to get you. What would you say to him in thirty seconds?" },
 ];
-const goodNote = "The client came in upset that their boss took credit for their work again, and said they felt unseen. They described it as months of the same pattern that nobody notices. Ted offered that the boss might not be acting out of malice and asked what the client would say to him. A thread worth returning to is how the client wants their work to be recognised.";
+const goodNote = 'The client came in upset that their boss took credit for their work again, and said they felt unseen. They described months of the same thing: "he always does this". Ted offered that the boss might not be acting out of malice and asked what the client would say to him. A thread worth returning to is how the client wants their work to be recognised.';
 
 test("note: the checkable rules (third person, no diagnoses, grounded, the right length)", () => {
 	assert.deepEqual(checkNote(goodNote, chat), []);
